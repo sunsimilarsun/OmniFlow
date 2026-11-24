@@ -11,7 +11,8 @@ internal object SearchEntryPresentation {
                    val staticRef: StaticShortcutPolicy.Ref? = null,
                    val systemRef: NativeSystemShortcutStore.Ref? = null) {
         val fields get() = listOf(name, owner, rule?.alias.orEmpty(), origin)
-        val kindLabel get() = SearchProductPolicy.kinds.first { it.first == kind }.second
+        val kindLabel get() = if (rule?.manualSearchPage == true) "应用内搜索 · 手动输入"
+            else SearchProductPolicy.kinds.first { it.first == kind }.second
         val stateLabel get() = when {
             !enabled -> "已停用"
             systemRef != null -> "已添加 · 打开时核验系统访问资格"

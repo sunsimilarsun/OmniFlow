@@ -148,6 +148,25 @@ class SearchAdvancedActionsTest {
         assertNull(result.rows[0].rule); assertTrue(result.rows[0].reason!!.contains("externUrl"))
         assertFalse(result.rows[1].rule!!.shellLaunch!!.root)
     }
+    @Test fun evoClassifiesKeywordTemplatesBySourceAndBinding() {
+        fun row(url: String, pkg: String = "") = JSONObject().put("name", "搜索").put("url", url).put("pkgName", pkg)
+        val web = "https://example.org/search?q=%q"
+        val app = "sample://search?q=%s"
+        val rows = JSONArray().put(row(web)).put(row(web, "org.example.browser")).put(row(web, "org.example.store"))
+            .put(row(app, "org.example.app")).put(row(app, "org.example.app")).put(row(app))
+            .put(row("market://details?id=%s", "org.example.store")).put(row("sample://%s/path", "org.example.app"))
+        val shortcut = JSONObject().put("name", "直达").put("pkgName", "org.example.app")
+            .put("intentUri", "sample://search?q={query}")
+        val root = JSONObject().put("version", 3).put("search", rows).put("shortcut", JSONArray().put(shortcut))
+        val values = SearchAdvancedActionImport.preview(root.toString(), emptyList()) { it == "org.example.browser" }.rows
+        assertEquals(listOf("url", "url", "app_search", "app_search"), values.take(4).map { it.rule!!.actionType })
+        assertEquals("org.example.browser", values[1].rule!!.packageName)
+        assertEquals("https://example.org/search?q={query}", values[2].rule!!.urlTemplate)
+        assertTrue(values[4].duplicate)
+        for (unsupported in values.subList(5, 8)) assertNull(unsupported.rule)
+        assertEquals("intent", values[8].rule!!.actionType)
+        assertFalse(values[8].rule!!.acceptsQuery)
+    }
     @Test fun malformedJsonEscapeDoesNotBecomeADifferentCommand() {
         fails { SearchAdvancedActionImport.preview("""{"version":3,"shortcut":[{"name":"Example","intentUri":"https://example.org/\q"}]}""", NativeRouteStore.defaults()) }
         val escaped = evo(JSONObject().put("name", "Example").put("intentUri", "am start -a X --es value 'a\\b'"))

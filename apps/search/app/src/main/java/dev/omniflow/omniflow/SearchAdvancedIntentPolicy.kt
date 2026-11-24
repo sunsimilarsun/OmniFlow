@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 
 /** Explicit values, never executable scripts. Nullable strings remain distinct from empty strings. */
 data class SearchIntentExtra(val key: String, val type: String, val value: String)
@@ -51,9 +50,7 @@ internal object SearchAdvancedIntentPolicy {
             // Reuse the established URL credential/scheme boundary, including fixed tel/custom schemes.
             RouterOpenRule.parse(mapOf("id" to "advanced_check", "name" to "Intent", "mode" to "system",
                 "actionType" to "url", "urlTemplate" to value, "iconKey" to "app"))
-            val first = URI.create(value.replace("{query}", "probe"))
-            val second = URI.create(value.replace("{query}", "second"))
-            require(first.scheme == second.scheme && first.rawAuthority == second.rawAuthority) { "关键词不能改变协议或目标主机" }
+            RouterOpenRule.fixedTargetUri(value)
         }
         require(spec.extras.size <= 32 && spec.extras.map { it.key }.distinct().size == spec.extras.size) { "Extra 重复或超过32个" }
         spec.extras.forEach {

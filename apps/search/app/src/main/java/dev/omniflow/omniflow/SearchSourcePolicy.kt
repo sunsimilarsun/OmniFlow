@@ -8,7 +8,8 @@ package dev.omniflow.omniflow
 internal object SearchSourcePolicy {
     /** Advanced actions are explicit shortcuts, including templates that prompt at invocation. */
     fun isConfiguredShortcut(actionType: String, entryType: String = ""): Boolean =
-        actionType in setOf("activity", "deepLink", "intent", "shell") || actionType == "app_search" && entryType == "open_only"
+        actionType in setOf("activity", "deepLink", "intent", "shell") ||
+            actionType == "app_search" && entryType in setOf("open_only", "search_page")
 
     fun acceptsQuery(actionType: String, entryType: String = ""): Boolean =
         actionType == "url" || (actionType == "app_search" &&

@@ -99,13 +99,20 @@ internal data class RouterOpenRule(
             }
         }
 
+        internal fun fixedTargetUri(template: String): URI {
+            val uri = URI.create(template.replace("{query}", "probe"))
+            val other = URI.create(template.replace("{query}", "second"))
+            require(uri.scheme == other.scheme && uri.rawAuthority == other.rawAuthority) {
+                "关键词不能改变协议或目标主机"
+            }
+            return uri
+        }
+
         internal fun validateBrowsable(raw: String) {
             require(raw.indexOf("{query}") == raw.lastIndexOf("{query}")) { "快捷链接只允许一个 {query}" }
             uriRuleIsSafe(raw, "specifiedApp")
-            val uri = URI.create(raw.replace("{query}", "probe"))
-            val other = URI.create(raw.replace("{query}", "second"))
-            if (uri.scheme != other.scheme || uri.rawAuthority != other.rawAuthority ||
-                uri.scheme.lowercase(Locale.ROOT) in setOf("android-app", "tel", "sms", "smsto",
+            val uri = fixedTargetUri(raw)
+            if (uri.scheme.lowercase(Locale.ROOT) in setOf("android-app", "tel", "sms", "smsto",
                     "mms", "mmsto", "mailto", "geo", "market", "callto", "blob")) fail()
         }
 

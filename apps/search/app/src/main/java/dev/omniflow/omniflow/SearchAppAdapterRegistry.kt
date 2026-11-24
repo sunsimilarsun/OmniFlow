@@ -30,7 +30,7 @@ internal object SearchAppAdapterRegistry {
     private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
     private val KEYWORDS = Regex("(?i)(?:token|secret|password|cookie|authorization)")
     private val NON_SEARCH_SCHEMES = setOf("http", "intent", "android-app", "file", "content", "data",
-        "javascript", "about", "tel", "sms", "smsto", "mms", "mmsto", "mailto", "market", "callto", "geo")
+        "javascript", "about", "tel", "sms", "smsto", "mms", "mmsto", "mailto", "callto", "geo")
 
     data class Adapter(
         val id: String,

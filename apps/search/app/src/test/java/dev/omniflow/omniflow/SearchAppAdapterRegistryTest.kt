@@ -71,6 +71,18 @@ class SearchAppAdapterRegistryTest {
         }
     }
 
+    @Test fun storeSearchCandidateRequiresAUniqueKeywordAtTheSearchEndpoint() {
+        val market = spec(pkg = "com.xiaomi.market", evidence = "user_supplied",
+            template = "market://search?q={query}&c=apps")
+        assertEquals(market.urlTemplate, SearchAppAdapterRegistry.parse(json(market)).single().urlTemplate)
+        for (invalid in listOf("market://details?id={query}", "market://search/path?q={query}",
+                "market://search?q=first&%71={query}", "market://search?ref={query}")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SearchAppAdapterRegistry.parse(json(market.copy(urlTemplate = invalid)))
+            }
+        }
+    }
+
     @Test fun nativePoiIsConfinedToBundledTargetAndKeywordIsEncodedExactlyOnce() {
         val amap = spec(id = "amap-poi-search", pkg = "com.autonavi.minimap",
             template = "androidamap://poi?sourceApplication=OmniFlow&keywords={query}&dev=0",

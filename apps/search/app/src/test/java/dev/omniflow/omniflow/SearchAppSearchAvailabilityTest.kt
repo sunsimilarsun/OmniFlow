@@ -8,6 +8,8 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +82,71 @@ class SearchAppSearchAvailabilityTest {
         assertNull(intent.component)
         assertEquals("中文 + & 50% 🎵", intent.data!!.getQueryParameter("q"))
         assertEquals(setOf("q"), intent.data!!.queryParameterNames)
+    }
+
+    @Test fun evoMarketSearchRoundTripsIntoQueryDockAndDispatchesExactlyOneBoundKeyword() = withActivity { activity ->
+        val pkg = "com.xiaomi.market"
+        val row = JSONObject().put("name", "应用商店").put("pkgName", pkg).put("url", "market://search?q=%s")
+        val root = JSONObject().put("version", 3).put("search", JSONArray().put(row))
+        val rule = requireNotNull(SearchAdvancedActionImport.preview(root.toString(), emptyList()).rows.single().rule)
+        assertFalse(rule.enabled)
+        val saved = NativeRouteStore.decode(NativeRouteStore.encode(listOf(rule.copy(enabled = true)))).single()
+        assertEquals("public_deeplink", saved.entryType)
+        assertEquals(SearchProductPolicy.APP_SEARCH, SearchProductPolicy.kind(saved.actionType, saved.entryType))
+        assertFalse(NativeLocalSearch.isConfiguredShortcut(saved))
+        assertTrue(saved.dockVisible)
+        val query = "中文 + & 50%# 🎵"
+        responses()
+        execute(activity, NativeRouteStore.resolve(query, saved, listOf(saved), false))
+        val target = activity.attempts.single()
+        assertEquals(Intent.ACTION_VIEW, target.action)
+        assertEquals(pkg, target.`package`)
+        assertEquals("market", target.data!!.scheme)
+        assertEquals("search", target.data!!.host)
+        assertEquals(setOf("q"), target.data!!.queryParameterNames)
+        assertEquals(query, target.data!!.getQueryParameter("q"))
+        assertNull(target.data!!.fragment)
+    }
+
+    @Test fun evoSearchPageWithoutKeywordContractOpensOnlyItsOriginalComponent() = withActivity { activity ->
+        val row = JSONObject().put("name", "应用搜索").put("pkgName", owner).put("targetClass", ".Search")
+            .put("externUrl", "example://open")
+        val root = JSONObject().put("version", 3).put("search", JSONArray().put(row))
+        val imported = SearchAdvancedActionImport.preview(root.toString(), emptyList()).rows.single()
+        assertTrue(imported.notes.any { "externUrl" in it })
+        val rule = requireNotNull(imported.rule).copy(enabled = true)
+        assertTrue(rule.manualSearchPage)
+        assertFalse(rule.acceptsQuery)
+        assertFalse(rule.dockVisible)
+        assertEquals(SearchProductPolicy.APP_SEARCH, SearchProductPolicy.kind(rule.actionType, rule.entryType))
+        val resolved = NativeRouteStore.resolve("我的关键词", rule, listOf(rule), false)
+        assertEquals("", resolved.query)
+        execute(activity, resolved)
+        val target = activity.attempts.single()
+        assertEquals(Intent.ACTION_MAIN, target.action)
+        assertEquals(owner, target.component!!.packageName)
+        assertEquals("$owner.Search", target.component!!.className)
+        assertNull(target.data)
+        assertNull(target.extras)
+    }
+
+    @Test fun evoUriWithAComponentKeepsBothThePageAndTheKeyword() = withActivity { activity ->
+        val row = JSONObject().put("name", "搜索").put("pkgName", owner).put("targetClass", ".Search")
+            .put("url", "sample://search?term=%q")
+        val root = JSONObject().put("version", 3).put("search", JSONArray().put(row))
+        val rule = requireNotNull(SearchAdvancedActionImport.preview(root.toString(), emptyList()).rows.single().rule)
+            .copy(enabled = true)
+        val resolved = NativeRouteStore.resolve("中 & 文", rule, listOf(rule), false)
+        responses(listOf(info()))
+        execute(activity, resolved)
+        val intent = activity.attempts.single()
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(owner, intent.component!!.packageName)
+        assertEquals("$owner.Search", intent.component!!.className)
+        assertEquals("中 & 文", intent.data!!.getQueryParameter("term"))
+        responses()
+        assertThrows(IllegalArgumentException::class.java) { execute(activity, resolved) }
+        assertEquals(1, activity.attempts.size)
     }
 
     @Test fun invisibleHandlerRemainsTestableAndDispatchesOnceToTheOriginalPackage() = withActivity { activity ->

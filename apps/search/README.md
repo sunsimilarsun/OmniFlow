@@ -11,7 +11,7 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 **v0.22.6 的实际构建、修正、测试、签名和设备验收边界见 [本地编译报告](../../docs/SEARCH_V0226_LOCAL_BUILD_20261031.md)。** 输出路径或源码存在本身不表示编译或安装已经通过。
 
-## 当前功能 · 0.26.22-dev（versionCode 41）
+## 当前功能 · 0.26.23-dev（versionCode 42）
 
 | 从哪里使用 | 已实现的功能 |
 | --- | --- |
@@ -43,6 +43,7 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 - 搜索菜单或动作区 → **分词选词**：主动读取剪贴板或输入文本，本地 ICU 中文分词、按字切分、词块选择/合并，按原文顺序组合后搜索或复制。不会在打开页面时自动读取剪贴板。
 - 高级规则使用 schemaVersion 3，普通规则可导出版本 2。单独的规则 JSON 仍在高级规则页导入。
 - 迁移 SearchEVO v3 时，选用原始 JSON 文件，从 `search`、`shortcut` 两类记录中预览并勾选可转换的条目。转换后的入口默认停用。当前不迁移 `app`、`pin`、`corner` 和 `sideWindow`；来源应用的 `saveIcon-…` 私有文件名也无法还原图片。
+- 指定目标应用的关键词链接会保存为应用内搜索。小米应用商店使用 `market://search?q={query}`，启用来源后可以直接从搜索栏传词。指定浏览器的网页模板保留浏览器目标。仅指定搜索 Activity 的条目列为「应用内搜索 · 手动输入」，打开后在目标应用输入关键词。
 - 0.26.20 的真机页面自动检查在打开二维码页时中断。实机扫码、Root 启动和首批结果耗时仍待验证。
 
 ## 历史候选 0.26.12-dev（versionCode 31）
