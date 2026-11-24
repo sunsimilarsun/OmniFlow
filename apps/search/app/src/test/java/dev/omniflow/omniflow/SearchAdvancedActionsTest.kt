@@ -161,11 +161,14 @@ class SearchAdvancedActionsTest {
         fails { SearchAdvancedActionImport.merge(old, emptyList()) }
         assertTrue(SearchAdvancedActionImport.preview(NativeRouteStore.encode(listOf(value)), old + value).rows.single().duplicate)
     }
-    @Test fun largeEvoFileCanBePreviewedBeforeSelectingAtMostTwoHundredRules() {
-        val rows = (0..220).map { JSONObject().put("name", "Example $it").put("intentUri", "sample://open/$it") }
-        val preview = SearchAdvancedActionImport.preview(evo(*rows.toTypedArray()).toString(), NativeRouteStore.defaults())
-        assertEquals(221, preview.rows.size); assertTrue(preview.rows.all { it.rule != null })
-        fails { SearchAdvancedActionImport.merge(NativeRouteStore.defaults(), preview.rows.map { it.rule!! }) }
-        assertEquals(5, SearchAdvancedActionImport.merge(NativeRouteStore.defaults(), listOf(preview.rows.first().rule!!)).size)
+    @Test fun largeEvoFileCanBePreviewedBeforeSelectingRulesWithinRemainingCapacity() {
+        val current = NativeRouteStore.defaults()
+        val remaining = SearchRuleLimits.COUNT - current.size
+        val rows = (0..remaining).map { JSONObject().put("name", "Example $it").put("intentUri", "sample://open/$it") }
+        val preview = SearchAdvancedActionImport.preview(evo(*rows.toTypedArray()).toString(), current)
+        val rules = preview.rows.map { requireNotNull(it.rule) }
+        assertEquals(remaining + 1, rules.size)
+        fails { SearchAdvancedActionImport.merge(current, rules) }
+        assertEquals(SearchRuleLimits.COUNT, SearchAdvancedActionImport.merge(current, rules.take(remaining)).size)
     }
 }
