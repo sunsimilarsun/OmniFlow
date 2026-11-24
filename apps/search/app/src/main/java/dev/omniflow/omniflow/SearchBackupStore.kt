@@ -262,7 +262,7 @@ internal object SearchBackupStore {
             }
             "rules" -> {
                 val before = NativeRouteStore.loadAll(context); val incoming = NativeRouteStore.decode(payload)
-                val plan = SearchImportPolicy.plan(before, incoming, { it.id }, mode, 200)
+                val plan = SearchImportPolicy.plan(before, incoming, { it.id }, mode, SearchRuleLimits.COUNT)
                 NativeRouteStore.validateAll(plan.merged)
                 Preview(section, before, incoming, mode, details(plan, ::ruleDetail),
                     "合并保留现有顺序，不删除其他规则。别名冲突会拒绝；当前默认来源的完整配置不能被本次导入改变。")
@@ -359,7 +359,7 @@ internal object SearchBackupStore {
                 val before = NativeRouteStore.loadAll(context)
                 SearchImportPolicy.requireUnchanged(preview.expected, before)
                 val merged = SearchImportPolicy.plan(before, preview.incoming as List<NativeRouteStore.Rule>,
-                    { it.id }, preview.mode, 200).merged
+                    { it.id }, preview.mode, SearchRuleLimits.COUNT).merged
                 val prefs = OmniUiPreferences.read(context)
                 fun defaultId(rules: List<NativeRouteStore.Rule>) = SearchSourcePolicy.defaultId(prefs.defaultRuleId,
                     rules.map { SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled) })

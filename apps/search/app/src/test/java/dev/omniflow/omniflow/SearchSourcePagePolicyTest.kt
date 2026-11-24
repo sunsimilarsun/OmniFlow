@@ -20,7 +20,8 @@ class SearchSourcePagePolicyTest {
     }
 
     @Test fun candidateListsCanDisplayAllSupportedItems() {
-        assertEquals(264, SearchSourcePagePolicy.count(500, 999))
+        assertEquals(500, SearchSourcePagePolicy.count(500, 999))
+        assertEquals(1088, SearchSourcePagePolicy.next(1080, 1200))
         assertEquals(264, SearchSourcePagePolicy.next(240, 264))
         assertEquals(264, SearchSourcePagePolicy.next(264, 264))
         // The discovery catalog pages the whole scan independently of saved-rule capacity.

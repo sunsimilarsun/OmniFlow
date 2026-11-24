@@ -16,7 +16,7 @@ internal object SearchBackupPersonalization {
     fun encodePreferences(value: SearchUiPreferences): String = JSONObject(value.toWire()).toString()
         .also { preferences(it) }
     fun preferences(raw: String): SearchUiPreferences {
-        require(raw.toByteArray(Charsets.UTF_8).size <= 65536) { "外观分区过大" }
+        require(raw.toByteArray(Charsets.UTF_8).size <= SearchRuleLimits.APPEARANCE_BYTES) { "外观分区过大" }
         val value = JSONObject(raw)
         require(keys(value) == setOf("schemaVersion", "theme", "defaultRuleId", "scopes", "sourceIcons", "showSourceLabels")) {
             "外观分区缺少必要字段或含未知字段"

@@ -159,7 +159,7 @@ internal data class RouterOpenConfig(
     val searchUi: SearchUiPreferences,
 ) {
     init {
-        if (rules.size !in 1..200) throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
+        if (rules.size !in 1..SearchRuleLimits.COUNT) throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
         val ids = hashSetOf<String>()
         val aliases = hashSetOf<String>()
         for (rule in rules) {
@@ -180,12 +180,12 @@ internal data class RouterOpenConfig(
     companion object {
         const val FORMAT = "omniflow.router.search-rules"
         const val VERSION = 1
-        const val MAX_BYTES = 524288
+        const val MAX_BYTES = SearchRuleLimits.BYTES
         private val FIELDS = setOf("format", "schemaVersion", "rules", "searchUi")
         private val LEGACY_FIELDS = setOf("schemaVersion", "rules")
         private fun rules(raw: Any?): List<RouterOpenRule> {
             val list = raw as? List<*> ?: throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
-            if (list.size !in 1..200) throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
+            if (list.size !in 1..SearchRuleLimits.COUNT) throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
             return list.map { item ->
                 RouterOpenRule.parse(item as? Map<*, *> ?:
                     throw RouterOpenFailure(RouterOpenError.INVALID_RULE))
