@@ -25,7 +25,7 @@ internal object SearchAppAdapterRegistry {
     private const val KEY = "custom_adapters"
     private const val NONCE = "write_nonce"
     private const val MAX_BYTES = 128 * 1024
-    private const val MAX_ENTRIES = 64
+    internal const val MAX_ENTRIES = 64
     private val ID = Regex("[a-z][a-z0-9_-]{2,63}")
     private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
     private val KEYWORDS = Regex("(?i)(?:token|secret|password|cookie|authorization)")
@@ -41,6 +41,7 @@ internal object SearchAppAdapterRegistry {
         val referenceUrl: String
     )
     data class Load(val adapters: List<Adapter>, val warning: String?)
+    data class CustomSnapshot(val raw: String, val revision: String?, val dataDir: String)
     enum class State { HANDLER_FOUND, NOT_VISIBLE_OR_MISSING, NO_PUBLIC_HANDLER, DISABLED, RESTRICTED, QUERY_FAILED }
     data class Probe(val adapter: Adapter, val state: State, val explanation: String) {
         /** Handler resolution is only evidence, never a completed search test. */
@@ -170,10 +171,20 @@ internal object SearchAppAdapterRegistry {
             }
     }
 
-    /** Explicit user import; replace only custom candidates, not saved routes. */
-    @Synchronized fun replaceCustom(context: Context, raw: String): Int {
+    fun validateCustom(context: Context, raw: String): List<Adapter> {
         val additions = parse(raw)
         combined(bundled(context), additions)
+        return additions
+    }
+
+    @Synchronized fun customSnapshot(context: Context): CustomSnapshot {
+        val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        return CustomSnapshot(exportCustom(context), prefs.getString(NONCE, null), context.applicationInfo.dataDir)
+    }
+
+    /** Explicit user import; replace only custom candidates, not saved routes. */
+    @Synchronized fun replaceCustom(context: Context, raw: String): Int {
+        val additions = validateCustom(context, raw)
         check(context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString(KEY, raw).putString(NONCE, UUID.randomUUID().toString())
             .commit()) { "适配器保存结果未确认，请重新核对" }

@@ -14,7 +14,7 @@ internal object SearchImportedShortcutRegistry {
     private const val NONCE = "write_nonce"
     private const val EMPTY = "{\"schemaVersion\":1,\"shortcuts\":[]}"
     private const val MAX_BYTES = 128 * 1024
-    private const val MAX_ENTRIES = 64
+    internal const val MAX_ENTRIES = 64
     private val ID = Regex("[a-z][a-z0-9_-]{2,63}")
     private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
     private val ENCODED_BRACE = Regex("%7[bd]", RegexOption.IGNORE_CASE)
@@ -95,9 +95,14 @@ internal object SearchImportedShortcutRegistry {
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private fun checked(context: Context, value: Stored): Snapshot {
-        val entries = parse(value.raw ?: EMPTY)
+    fun validateCustom(context: Context, raw: String): List<Entry> {
+        val entries = parse(raw)
         require(entries.none { it.packageName == context.packageName }) { "快捷入口候选不能指向 Search 自身" }
+        return entries
+    }
+
+    private fun checked(context: Context, value: Stored): Snapshot {
+        val entries = validateCustom(context, value.raw ?: EMPTY)
         return Snapshot(Collections.unmodifiableList(entries.toList()), revision(value), identity(context))
     }
 
@@ -115,8 +120,7 @@ internal object SearchImportedShortcutRegistry {
     /** Replace only candidates. An equal JSON import still has a fresh revision. */
     @JvmOverloads
     @Synchronized fun replaceCustom(context: Context, raw: String, expected: Snapshot? = null): Int {
-        val entries = parse(raw)
-        require(entries.none { it.packageName == context.packageName }) { "快捷入口候选不能指向 Search 自身" }
+        val entries = validateCustom(context, raw)
         val current = load(context) // Never turn an unreadable library into an empty one before replacement.
         if (expected != null) SearchImportPolicy.requireUnchanged(expected, current)
         val preferences = prefs(context)

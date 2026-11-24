@@ -108,7 +108,8 @@ class RetrievalWiringTest(unittest.TestCase):
         self.assertNotIn('optBoolean(', s)
     def test_backup_app_partition_versioned(self):
         s = source('SearchBackupStore')
-        self.assertIn('array(raw, "apps", appSchema = true)', s)
+        self.assertIn('array(raw, "apps", version = 2)', s)
+        self.assertIn('root.get("version") == version', s)
         self.assertIn('"apps" -> JSONObject().put("version", 2)', s)
         self.assertIn('"hideShortcuts"', s)
         self.assertIn('SearchImportPolicy.requireUnchanged', source('SearchAppChoices'))

@@ -49,6 +49,8 @@ object NativeRouteStore {
     @Volatile private var snapshot: Published? = null
     fun peekCached(): List<Rule>? = snapshot?.takeIf { decoded.isCurrent(it.source) }?.source?.values
 
+    @Synchronized internal fun snapshotForRestore(context: Context) = readSnapshot(context).source
+
     fun defaults() = listOf(
         Rule("google", "Google", "g", "https://www.google.com/search?q={query}",
             "system", iconKey = "google"),

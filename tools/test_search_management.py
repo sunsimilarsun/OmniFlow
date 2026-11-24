@@ -43,10 +43,11 @@ class SearchManagementSourceTest(unittest.TestCase):
     def test_no_imported_receipts(self):
         s=source('SearchBackupStore');self.assertIn('setOf("package", "id", "label")',s)
         self.assertNotIn('pin_receipts',s);self.assertNotIn('SearchPinnedShortcuts.pin(',s)
-    def test_all_new_references_validated_before_write(self):
-        s=source('NativeSystemShortcutStore');p=s[s.index('@Synchronized fun importReferences'):s.index('data class Audit')]
-        self.assertIn('SearchImportPolicy.requireUnchanged(expected, current)',p)
-        self.assertLess(p.index('NativeShortcutSearch.requireCurrent'),p.index('write(context'))
+    def test_reference_restore_rechecks_platform_and_storage_before_commit(self):
+        s=source('NativeSystemShortcutStore');p=s[s.index('fun planReferences'):s.index('@Synchronized fun discardPending')]
+        self.assertIn('NativeShortcutSearch.requireCurrent(context, ref)',p)
+        self.assertIn('SearchImportPolicy.requireUnchanged(expected, restoreSnapshot(context))',p)
+        self.assertLess(p.index('val plan = planReferences'),p.index('write(context'))
     def test_apps_import_compare_and_increment(self):
         s=source('SearchAppChoices');p=s[s.index('@Synchronized fun importChoices'):s.index('/** A hidden override')]
         self.assertIn('requireUnchanged(expected, current)',p);self.assertIn('revision++',p)
@@ -97,14 +98,14 @@ class SearchManagementSourceTest(unittest.TestCase):
         s=source('SearchBackupActivity');p=s[s.index('private fun makePreview'):s.index('private fun confirmApply')]
         self.assertIn('preview = null',p)
     def test_no_unknown_format_silently_accepted(self):
-        s=source('SearchBackupStore');self.assertIn('root.get("format") == FORMAT',s)
-        self.assertIn('require(version is Int && version in 1..3)',s)
-        self.assertIn('require(keys(root) == if (version == 1) setOf("format", "version", "createdAt", "sections")',s)
-        self.assertIn('else setOf("format", "version", "createdAt", "sections", "assets"))',s)
-        self.assertIn('if (version == 1) require(keys(sections).all { it in legacySections })',s)
+        archive = source('SearchBackupArchive')
+        self.assertIn('root.get("format") == FORMAT', archive)
+        self.assertIn('root.get("version") == 1', archive)
+        self.assertNotIn('legacySections', source('SearchBackupStore'))
     def test_checksum_not_used_instead_of_validation(self):
-        s=source('SearchBackupStore');self.assertIn('sha(payload) == item.get("sha256")',s)
-        self.assertIn('validate(section, payload)',s)
+        self.assertIn('row.get("sha256") == hash', source('SearchBackupArchive'))
+        self.assertIn('.also(::validateBundle)', source('SearchBackupStore'))
+        self.assertIn('NativeRouteStore.decode(raw)', source('SearchBackupStore'))
     def test_backup_link_wired(self):
         self.assertIn('SearchSettingsNavigation.backup(this)', source('SearchMainActivity'))
         navigation = source('SearchSettingsNavigation')

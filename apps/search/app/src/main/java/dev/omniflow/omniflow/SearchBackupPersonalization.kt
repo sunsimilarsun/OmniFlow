@@ -1,7 +1,6 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import android.util.Base64
 import org.json.JSONObject
 
 /** Portable values only. OS permissions, URI grants and pin receipts are never encoded. */
@@ -49,16 +48,18 @@ internal object SearchBackupPersonalization {
         SearchImportPolicy.plan(current.entries.map { it.key to it.value }, incoming.entries.map { it.key to it.value },
             { it.first }, mode, 2048).merged.toMap()
 
-    fun validateSourceDependencies(context: Context, value: SearchUiPreferences) {
-        val rules = NativeRouteStore.loadAll(context)
-        val ids = rules.map { it.id }.toSet()
-        require(value.sourceIcons.keys.all { it in ids }) { "来源图标依赖尚未恢复的规则；请先恢复来源规则分区，再重新预览" }
-        value.defaultRuleId?.let { id ->
-            val selected = SearchSourcePolicy.defaultId(id, rules.map {
-                SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled)
-            })
-            require(selected == id) { "备份默认来源不存在、被停用或不是搜索来源；请先恢复规则或修改来源配置" }
+    fun portablePreferences(value: SearchUiPreferences, rules: List<NativeRouteStore.Rule>): SearchUiPreferences {
+        val ids = rules.mapTo(hashSetOf()) { it.id }
+        val defaultId = value.defaultRuleId?.let { id ->
+            SearchSourcePolicy.defaultId(id, rules.map { SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled) })
         }
+        return value.copy(defaultRuleId = defaultId, sourceIcons = value.sourceIcons.filterKeys { it in ids })
+    }
+
+    fun validateSourceDependencies(context: Context, value: SearchUiPreferences) {
+        val portable = portablePreferences(value, NativeRouteStore.loadAll(context))
+        require(portable.sourceIcons == value.sourceIcons) { "来源图标依赖尚未恢复的规则；请先恢复来源规则分区，再重新预览" }
+        require(portable.defaultRuleId == value.defaultRuleId) { "备份默认来源不存在、被停用或不是搜索来源；请先恢复规则或修改来源配置" }
     }
     fun iconValues(section: String, raw: String): Collection<String> = when (section) {
         "appearance" -> preferences(raw).sourceIcons.values
@@ -69,28 +70,6 @@ internal object SearchBackupPersonalization {
     fun assetIds(values: Collection<String>): Set<String> = values.filter { it.startsWith("asset:") }
         .map { it.removePrefix("asset:") }.toSet()
 
-    fun encodeAssets(assets: Map<String, ByteArray>): JSONObject {
-        SearchIconAssets.validateBundle(assets)
-        return JSONObject().apply { assets.toSortedMap().forEach { (key, bytes) ->
-            put(key, Base64.encodeToString(bytes, Base64.NO_WRAP))
-        } }
-    }
-    fun decodeAssets(value: JSONObject): Map<String, ByteArray> {
-        require(value.length() <= 256) { "备份图片超过256张" }
-        var bytesSoFar = 0L
-        val assets = value.keys().asSequence().associateWith { key ->
-            require(Regex("[a-f0-9]{64}").matches(key)) { "图片身份必须是SHA-256摘要，不能是路径或URI" }
-            val encoded = value.get(key) as? String ?: error("图片必须是Base64文本")
-            require(encoded.length <= ((512 * 1024 + 2) / 3) * 4) { "备份单张图片超过512KiB" }
-            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-            require(Base64.encodeToString(bytes, Base64.NO_WRAP) == encoded) { "图片Base64编码不规范" }
-            bytesSoFar += bytes.size
-            require(bytesSoFar <= 32L * 1024 * 1024) { "备份图片总量超过32MiB" }
-            bytes
-        }
-        SearchIconAssets.validateBundle(assets)
-        return assets
-    }
     fun requireAssets(sections: Map<String, String>, assets: Map<String, ByteArray>) {
         val required = sections.flatMap { (key, raw) -> assetIds(iconValues(key, raw)) }.toSet()
         require(required == assets.keys) { "备份图片与图标引用不一致：存在缺失或未引用的图片" }

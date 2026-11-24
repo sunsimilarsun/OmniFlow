@@ -9,6 +9,8 @@ import java.util.UUID
 internal object SearchQuickActionStore {
     const val LIMIT = 24
     private const val FILE = "search_quick_actions_v1.json"
+    private var writeVersion = 0L
+    data class Snapshot(val directory: String, val writeVersion: Long, val entries: List<Entry>)
     val tools = linkedMapOf("qr" to "扫一扫", "words" to "剪贴板分词", "search" to "回到搜索",
         "settings" to "设置", "advanced" to "高级 Intent 与 Shell")
     data class Entry(val id: String, val name: String, val kind: String, val target: String = "",
@@ -63,9 +65,13 @@ internal object SearchQuickActionStore {
         }.also(::validate)
     }
     @Synchronized fun read(context: Context): List<Entry> = SearchAtomicFile.read(context, FILE)?.let(::decode) ?: defaults
+    @Synchronized fun snapshot(context: Context) = Snapshot(context.filesDir.absolutePath, writeVersion, read(context))
     @Synchronized fun replace(context: Context, expected: List<Entry>, next: List<Entry>) {
         require(read(context) == expected) { "动作区已在其他页面变化，请刷新后重试" }
-        SearchAtomicFile.write(context, FILE, encode(next))
+        val payload = encode(next)
+        // Restore previews are process-local. A write of the same layout also invalidates them.
+        writeVersion++
+        SearchAtomicFile.write(context, FILE, payload)
     }
     fun merge(current: List<Entry>, incoming: List<Entry>, mode: SearchImportPolicy.Mode): List<Entry> {
         validate(current); validate(incoming)
