@@ -37,8 +37,9 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn('intentAction = Intent.ACTION_SEARCH', catalog)
         self.assertNotIn('"appSearch"', catalog)
         self.assertIn('fun update(context: Context', store)
-        self.assertIn('"schemaVersion", if (rules.any { it.advancedAction }) 3 else 2', store)
-        self.assertIn('root.optInt("schemaVersion", -1) in 1..3', store)
+        self.assertIn('rules.any { it.manualSearchPage } -> 4', store)
+        self.assertIn('rules.any { it.advancedAction } -> 3', store)
+        self.assertIn('schemaVersion in 1..4', store)
         self.assertIn("upgradeLegacyRule", store)
         self.assertIn('showInDock = false', catalog)
 

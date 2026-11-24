@@ -962,8 +962,7 @@ class SearchSettingsActivity : Activity() {
             append(type)
             if (!rule.enabled) append(" · 已停用")
             if (rule.alias.isNotBlank()) append(" · " + rule.alias)
-            if (rule.acceptsQuery && rule.enabled && rule.dockVisible)
-                append(" · 搜索栏")
+            if (rule.dockVisible) append(" · 搜索栏")
         }
         val glyph = when {
             rule.iconKey in setOf("google", "bing", "bilibili", "zhihu") -> rule.iconKey
@@ -1007,6 +1006,8 @@ class SearchSettingsActivity : Activity() {
             action("设为默认搜索方式", rule.enabled && currentDefault != rule.id) {
                 updatePrefs { it.copy(defaultRuleId = rule.id) }
             }
+        }
+        if (rule.canShowInDock) {
             action(if (rule.showInDock) "从搜索栏隐藏" else "显示在搜索栏") {
                 saveRules(rules.map {
                     if (it.id == rule.id) it.copy(showInDock = !rule.showInDock)
@@ -1204,7 +1205,7 @@ class SearchSettingsActivity : Activity() {
         val activityClass = input("公开 Activity 全限定类名（Deep Link 可留空）",
             existing?.targetClass.orEmpty())
         val dockSwitch = Switch(this).apply {
-            text = "显示在悬浮搜索栏 · 点击立即搜索"
+            text = "显示在悬浮搜索栏"
             isChecked = existing?.showInDock ?: true
         }
         fields.addView(dockSwitch)
@@ -1214,7 +1215,7 @@ class SearchSettingsActivity : Activity() {
             action.visibility = if (type in setOf("public_intent", "public_activity")) View.VISIBLE else View.GONE
             extraKey.visibility = action.visibility
             activityClass.visibility = if (type in setOf("public_deeplink", "public_activity", "search_page")) View.VISIBLE else View.GONE
-            dockSwitch.visibility = if (SearchSourcePolicy.acceptsQuery("app_search", type)) View.VISIBLE else View.GONE
+            dockSwitch.visibility = if (SearchSourcePolicy.canShowInDock("app_search", type)) View.VISIBLE else View.GONE
         }
         method.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?,
@@ -1242,7 +1243,7 @@ class SearchSettingsActivity : Activity() {
                     action.text.toString().trim() else "",
                 queryKey = if (type in setOf("public_intent", "public_activity"))
                     extraKey.text.toString().trim() else "query",
-                showInDock = SearchSourcePolicy.acceptsQuery("app_search", type) && dockSwitch.isChecked)
+                showInDock = SearchSourcePolicy.canShowInDock("app_search", type) && dockSwitch.isChecked)
         }
         fun nextRules(rule: NativeRouteStore.Rule) = if (existing == null) rules + rule
             else rules.map { if (it.id == existing.id) rule else it }

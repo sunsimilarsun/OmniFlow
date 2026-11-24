@@ -101,7 +101,7 @@ internal object SearchAdvancedActionImport {
                     require(className != null) { "缺少搜索模板或指定的搜索页面" }
                     notes += "打开指定搜索页，请在目标应用中输入关键词"
                     base.copy(actionType = "app_search", entryType = "search_page", mode = "specifiedApp",
-                        packageName = pkg, targetClass = className)
+                        packageName = pkg, targetClass = className, showInDock = true)
                 }
                 "{query}" !in template -> intentRule(base, SearchAdvancedIntentSpec(Intent.ACTION_VIEW,
                     template, packageName = pkg, component = component))
@@ -145,8 +145,10 @@ internal object SearchAdvancedActionImport {
     fun fingerprint(rule: NativeRouteStore.Rule): String {
         val spec = rule.advancedIntent?.let { it.copy(component = it.component?.let(ComponentName::unflattenFromString)?.flattenToString(),
             categories = it.categories.sorted(), extras = it.extras.sortedBy(SearchIntentExtra::key)) }
-        val canonical = NativeRouteStore.encode(listOf(rule.copy(id = "target", name = "target", alias = "", enabled = true,
+        val encoded = NativeRouteStore.encode(listOf(rule.copy(id = "target", name = "target", alias = "", enabled = true,
             iconKey = "app", showInDock = false, advancedIntent = spec)))
+        // Existing imported page IDs bind icons and quick actions. Dock visibility is not part of their identity.
+        val canonical = if (rule.manualSearchPage) JSONObject(encoded).put("schemaVersion", 2).toString() else encoded
         return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
     /** Android JSONObject is lenient about escapes; reject malformed JSON before conversion. */

@@ -292,14 +292,14 @@ internal class FloatingSearchPanel(
     @Suppress("UNUSED_PARAMETER")
     fun sourceTileWithIcon(name: String, glyph: String, selected: Boolean, appIcon: Drawable? = null,
                           showLabel: Boolean = true, onTap: () -> Unit, onLongPress: () -> Unit = onConfigure,
-                          bindIcon: ((ImageView) -> Unit)? = null): View {
+                          bindIcon: ((ImageView) -> Unit)? = null, manualSearchPage: Boolean = false): View {
         val tile = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             minimumHeight = dp(48); minimumWidth = dp(if (showLabel) 64 else 48)
             setPadding(dp(if (showLabel) 10 else 12), 0, dp(if (showLabel) 10 else 12), 0)
             background = style.glass(12, backgroundBlur)
             isSelected = false; isClickable = true; isFocusable = true
-            contentDescription = "立即使用 $name 搜索"
+            contentDescription = if (manualSearchPage) "打开搜索页，$name，在应用内输入关键词" else "立即使用 $name 搜索"
             setOnClickListener { onTap() }; setOnLongClickListener { onLongPress(); true }
         }
         val icon = ImageView(context).apply {

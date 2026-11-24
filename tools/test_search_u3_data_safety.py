@@ -41,13 +41,15 @@ class SearchU3DataSafetyTest(unittest.TestCase):
 
     def test_serialized_rules_have_strict_types_and_legacy_support(self):
         store = self.source("NativeRouteStore.kt")
-        self.assertIn('root.opt("schemaVersion") is Int', store)
+        self.assertIn('schemaVersion = root.opt("schemaVersion")', store)
+        self.assertIn('schemaVersion is Int', store)
         self.assertIn('require(json.opt(key) is String)', store)
         self.assertIn('require(json.opt(key) is Boolean)', store)
         self.assertIn("upgradeLegacyRule(Rule(", store)
         self.assertIn('rule.actionType != "appSearch"', store)
-        self.assertIn('"schemaVersion", if (rules.any { it.advancedAction }) 3 else 2', store)
-        self.assertIn('root.optInt("schemaVersion", -1) in 1..3', store)
+        self.assertIn('rules.any { it.manualSearchPage } -> 4', store)
+        self.assertIn('rules.any { it.advancedAction } -> 3', store)
+        self.assertIn('schemaVersion in 1..4', store)
 
     def test_commits_retry_to_disk_and_corruption_never_silently_disappears(self):
         store = self.source("NativeRouteStore.kt")

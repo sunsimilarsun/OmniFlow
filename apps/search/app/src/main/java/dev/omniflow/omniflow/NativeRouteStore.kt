@@ -35,7 +35,8 @@ object NativeRouteStore {
         val shellLaunch: SearchShellLaunchSpec? = null
     ) {
         val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
-        val manualSearchPage: Boolean get() = actionType == "app_search" && entryType == "search_page"
+        val manualSearchPage: Boolean get() = SearchSourcePolicy.isManualSearchPage(actionType, entryType)
+        val canShowInDock: Boolean get() = SearchSourcePolicy.canShowInDock(actionType, entryType)
         val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate ||
             actionType == "intent" && advancedIntent?.let(SearchAdvancedIntentPolicy::needsQuery) == true
         val advancedAction: Boolean get() = actionType in setOf("intent", "shell")
@@ -84,9 +85,9 @@ object NativeRouteStore {
     fun decode(raw: String): List<Rule> {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
         val root = JSONObject(raw)
+        val schemaVersion = root.opt("schemaVersion")
         require(root.keys().asSequence().toSet() == setOf("schemaVersion", "rules") &&
-            root.opt("schemaVersion") is Int &&
-            root.optInt("schemaVersion", -1) in 1..3) { "规则文件格式或版本无效" }
+            schemaVersion is Int && schemaVersion in 1..4) { "规则文件格式或版本无效" }
         val rows = root.getJSONArray("rules")
         require(rows.length() in 1..SearchRuleLimits.COUNT) { "规则数量必须为 1–${SearchRuleLimits.COUNT}" }
         val rules = (0 until rows.length()).map { n ->
@@ -111,27 +112,31 @@ object NativeRouteStore {
             }
             fun optional(key: String): String? =
                 if (json.isNull(key) || !json.has(key)) null else json.getString(key)
+            val actionType = json.optString("actionType", "url")
+            val entryType = json.optString("entryType", "")
+            // Before v4 manual search pages were always hidden; their dock switch was unavailable.
+            val legacySearchPage = schemaVersion < 4 && SearchSourcePolicy.isManualSearchPage(actionType, entryType)
             upgradeLegacyRule(Rule(
                 id = json.getString("id"),
                 name = json.getString("name"),
                 alias = json.optString("alias", ""),
                 urlTemplate = json.optString("urlTemplate", ""),
                 mode = json.getString("mode"),
-                actionType = json.optString("actionType", "url"),
+                actionType = actionType,
                 packageName = optional("packageName"),
                 targetClass = optional("targetClass"),
                 enabled = json.optBoolean("enabled", true),
                 iconKey = json.optString("iconKey", "globe"),
-                entryType = json.optString("entryType", ""),
+                entryType = entryType,
                 intentAction = json.optString("intentAction", ""),
                 queryKey = json.optString("queryKey", "query"),
-                showInDock = json.optBoolean("showInDock", true),
+                showInDock = legacySearchPage || json.optBoolean("showInDock", true),
                 advancedIntent = if (!json.has("advancedIntent") || json.isNull("advancedIntent")) null else {
-                    require(root.getInt("schemaVersion") == 3) { "高级Intent需要schemaVersion3" }
+                    require(schemaVersion >= 3) { "高级 Intent 需要规则格式 v3 或更高版本" }
                     SearchAdvancedIntentPolicy.decode(json.getJSONObject("advancedIntent"))
                 },
                 shellLaunch = if (!json.has("shellLaunch") || json.isNull("shellLaunch")) null else {
-                    require(root.getInt("schemaVersion") == 3) { "Shell入口需要schemaVersion3" }
+                    require(schemaVersion >= 3) { "Shell 入口需要规则格式 v3 或更高版本" }
                     SearchShellLaunchPolicy.decode(json.getJSONObject("shellLaunch"))
                 }
             ))
@@ -234,7 +239,12 @@ object NativeRouteStore {
                     r.shellLaunch?.let { put("shellLaunch", SearchShellLaunchPolicy.encode(it)) }
                 })
         }
-        val raw = JSONObject().put("schemaVersion", if (rules.any { it.advancedAction }) 3 else 2).put("rules", rows).toString()
+        val schemaVersion = when {
+            rules.any { it.manualSearchPage } -> 4
+            rules.any { it.advancedAction } -> 3
+            else -> 2
+        }
+        val raw = JSONObject().put("schemaVersion", schemaVersion).put("rules", rows).toString()
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         return raw
     }

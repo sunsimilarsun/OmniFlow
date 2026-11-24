@@ -13,6 +13,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -118,6 +120,69 @@ class SearchWebCardsAndShortcutGridFlowTest {
         assertNull(intent.data)
     }
     private fun searchFooter(panel: FloatingSearchPanel) = action(panel, "使用 ${source.name} 搜索，")
+
+    private val messagingPages = linkedMapOf(
+        "QQ搜索" to ComponentName("com.tencent.mobileqq", "com.tencent.mobileqq.search.activity.UniteSearchActivity"),
+        "微信" to ComponentName("com.tencent.mm", "com.tencent.mm.plugin.fts.ui.FTSMainUI"))
+
+    private fun oldMessagingRules(version: Int): String {
+        val rows = JSONArray()
+        messagingPages.forEach { (name, component) ->
+            rows.put(JSONObject().put("id", component.packageName).put("name", name)
+                .put("mode", "specifiedApp").put("actionType", "app_search").put("entryType", "search_page")
+                .put("packageName", component.packageName).put("targetClass", component.className)
+                .put("enabled", true).put("showInDock", false))
+        }
+        return JSONObject().put("schemaVersion", version).put("rules", rows).toString()
+    }
+
+    @Test fun restoredMessagingSearchPagesAppearForAnUnrelatedKeywordAndOpenTheirOwnPages() {
+        background {
+            val bundle = SearchBackupStore.Bundle(mapOf("rules" to oldMessagingRules(3)))
+            val restored = SearchBackupStore.decode(SearchBackupStore.encode(bundle))
+            SearchBackupStore.apply(app, SearchBackupStore.preview(app, restored, "rules", SearchImportPolicy.Mode.REPLACE_CONFLICTS))
+        }
+        main { controller, panel ->
+            val query = "周末天气"
+            panel.input.setText(query)
+            fun button(name: String) = views(panel.sources).singleOrNull {
+                it.contentDescription == "打开搜索页，$name，在应用内输入关键词"
+            }
+            await("QQ and WeChat in the search bar after typing") {
+                searchFooter(panel) != null && messagingPages.keys.all { button(it)?.isShown == true }
+            }
+            messagingPages.forEach { (name, component) ->
+                assertTrue(requireNotNull(button(name)).performClick())
+                val intent = launch(controller.get())
+                assertEquals(component, intent.component)
+                assertEquals(Intent.ACTION_MAIN, intent.action)
+                assertNull(intent.data)
+                assertNull(intent.extras)
+                assertEquals(query, panel.input.text.toString())
+            }
+            assertTrue(requireNotNull(searchFooter(panel)).performClick())
+            assertSearch(launch(controller.get()), query)
+        }
+    }
+
+    @Test fun installedRulesGainPageVisibilityAndNewBackupPreservesIndividualChoices() {
+        background {
+            val raw = oldMessagingRules(2)
+            assertTrue(app.getSharedPreferences("search_rules_v1", 0).edit().putString("rules", raw).commit())
+            val pages = NativeRouteStore.loadAll(app)
+            assertEquals(messagingPages.keys.toList(), pages.map { it.name })
+            assertTrue(pages.all { it.dockVisible })
+            val choices = listOf(pages[0].copy(showInDock = false), pages[1].copy(enabled = false))
+            NativeRouteStore.save(app, choices)
+            val backup = SearchBackupStore.decode(SearchBackupStore.export(app, setOf("rules")))
+            assertEquals(4, JSONObject(backup.sections.getValue("rules")).getInt("schemaVersion"))
+            NativeRouteStore.save(app, pages)
+            SearchBackupStore.apply(app, SearchBackupStore.preview(app, backup, "rules", SearchImportPolicy.Mode.REPLACE_CONFLICTS))
+            val afterRestore = NativeRouteStore.loadAll(app)
+            assertEquals(choices, afterRestore)
+            assertTrue(afterRestore.none { it.dockVisible })
+        }
+    }
 
     @Test fun paragraphLinksOpenExactAddressesEvenWhenDefaultSourceIsAppSearch() = main { controller, panel ->
         val urls = listOf("https://example.org/a?x=a+b&keep=%2F#part", "http://example.net/b?q=two%20words")

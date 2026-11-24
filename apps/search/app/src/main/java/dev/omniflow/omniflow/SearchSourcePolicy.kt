@@ -1,10 +1,6 @@
 package dev.omniflow.omniflow
 
-/**
- * Search v0.21: the floating dock is a collection of direct-search actions,
- * not a selector. One-click shortcuts remain searchable results/settings entries.
- * Pure policy for JVM tests; independent of Android UI and the old Core.
- */
+/** Which sources can appear in the search bar and which can receive a keyword. */
 internal object SearchSourcePolicy {
     /** Advanced actions are explicit shortcuts, including templates that prompt at invocation. */
     fun isConfiguredShortcut(actionType: String, entryType: String = ""): Boolean =
@@ -16,9 +12,15 @@ internal object SearchSourcePolicy {
             entryType in setOf("public_intent", "public_deeplink",
                 "public_activity", "public_web"))
 
+    fun isManualSearchPage(actionType: String, entryType: String): Boolean =
+        actionType == "app_search" && entryType == "search_page"
+
+    fun canShowInDock(actionType: String, entryType: String): Boolean =
+        acceptsQuery(actionType, entryType) || isManualSearchPage(actionType, entryType)
+
     fun showInDock(actionType: String, entryType: String, enabled: Boolean,
                    showInDock: Boolean): Boolean =
-        enabled && showInDock && acceptsQuery(actionType, entryType)
+        enabled && showInDock && canShowInDock(actionType, entryType)
 
     data class Entry(val id: String, val actionType: String, val entryType: String,
                      val enabled: Boolean)

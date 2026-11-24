@@ -1901,9 +1901,13 @@ class SearchMainActivity : Activity() {
             val tile = panel.sourceTileWithIcon(rule.name,
                 if (rule.packageName != null) "app" else sourceGlyph(rule),
                 selected = false, showLabel = appearance.showSourceLabels,
-                onTap = { executeRule(rule, panel.input.text.toString(), directTarget = true) },
+                onTap = {
+                    val query = if (rule.manualSearchPage) "" else panel.input.text.toString()
+                    executeRule(rule, query, directTarget = true)
+                },
                 onLongPress = { openSettings() },
-                bindIcon = { image -> loadSourceIcon(rule, image, epoch, source = true) })
+                bindIcon = { image -> loadSourceIcon(rule, image, epoch, source = true) },
+                manualSearchPage = rule.manualSearchPage)
             panel.sources.addView(tile)
         })
         panel.finishSources { showDiagnostics() }
