@@ -1,5 +1,11 @@
 package dev.omniflow.omniflow
 
+internal object SearchRuleLimits {
+    const val COUNT = 1024
+    const val BYTES = 2 * 1024 * 1024
+    const val APPEARANCE_BYTES = 512 * 1024
+}
+
 /** v0.12 preferences. No Android, IO, permissions, or demo/sample identities. */
 enum class OmniThemeMode(val wire: String) {
     LIGHT("light"), AUTO("auto"), DARK("dark");
@@ -68,7 +74,7 @@ data class SearchUiPreferences(
             fun newFlag(k: String): Boolean = if (scopes.containsKey(k)) flag(k) else false
             val icons = raw["sourceIcons"] as? Map<*, *>
                 ?: throw IllegalArgumentException("来源图标格式无效")
-            require(icons.size <= 200)
+            require(icons.size <= SearchRuleLimits.COUNT)
             val checked = icons.entries.associate { (key, value) ->
                 require(key is String && key.isNotBlank() && key.length <= 200)
                 require(value is String && SourceIconSpec.parse(value) != null) { "无效来源图标" }

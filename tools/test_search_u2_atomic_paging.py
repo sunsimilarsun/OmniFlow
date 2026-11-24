@@ -34,7 +34,7 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         catalog = self.source("SearchCatalogActivity.kt")
         paging = self.source("SearchSourcePagePolicy.kt")
         self.assertIn("const val CHUNK_SIZE = 24", paging)
-        self.assertIn("const val MAX_SOURCES = 264", paging)
+        self.assertIn("const val MAX_SOURCES = SearchRuleLimits.COUNT + 64", paging)
         self.assertIn("SearchSourcePagePolicy.count(sourceVisibleLimit, total)", settings)
         self.assertIn("SearchSourcePagePolicy.next(sourceVisibleLimit, total)", settings)
         self.assertIn("val window = SearchAccessPolicy.page(filtered, page)", catalog)

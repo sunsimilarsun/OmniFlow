@@ -13,7 +13,7 @@ object NativeRouteStore {
     private const val KEY = "rules"
     private const val WRITE_NONCE = "write_nonce"
     private const val CORRUPT_BACKUP = "corrupt_raw_backup_v1"
-    private const val MAX_BYTES = 512 * 1024
+    private const val MAX_BYTES = SearchRuleLimits.BYTES
 
     data class Rule(
         val id: String,
@@ -86,7 +86,7 @@ object NativeRouteStore {
             root.opt("schemaVersion") is Int &&
             root.optInt("schemaVersion", -1) in 1..3) { "规则文件格式或版本无效" }
         val rows = root.getJSONArray("rules")
-        require(rows.length() in 1..200) { "规则数量必须为 1–200" }
+        require(rows.length() in 1..SearchRuleLimits.COUNT) { "规则数量必须为 1–${SearchRuleLimits.COUNT}" }
         val rules = (0 until rows.length()).map { n ->
             val json = rows.getJSONObject(n)
             val allowed = setOf("id", "name", "alias", "urlTemplate", "mode",
@@ -157,7 +157,7 @@ object NativeRouteStore {
     @Synchronized fun save(context: Context, rules: List<Rule>) {
         validateAll(rules)
         val raw = encode(rules)
-        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则配置超过 512 KiB" }
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则配置超过 2 MiB" }
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             // Retrying an equal value must still force a disk write after an
             // earlier ambiguous commit result or app-process interruption.
@@ -309,7 +309,7 @@ object NativeRouteStore {
     }
 
     fun validateAll(rules: List<Rule>) {
-        require(rules.size in 1..200) { "至少保留 1 条且不超过 200 条规则" }
+        require(rules.size in 1..SearchRuleLimits.COUNT) { "至少保留 1 条且不超过 ${SearchRuleLimits.COUNT} 条规则" }
         val ids = HashSet<String>()
         val aliases = HashSet<String>()
         for (r in rules) {

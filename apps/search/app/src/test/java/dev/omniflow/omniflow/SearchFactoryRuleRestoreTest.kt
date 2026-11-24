@@ -29,6 +29,24 @@ class SearchFactoryRuleRestoreTest {
         try { job.get(30, TimeUnit.SECONDS) } catch (error: ExecutionException) { throw error.cause!! }
     }
 
+    @Test fun normalMergeCanReachTheRuleLimitAndRejectsOnlyTheOverflow() = freshInstall {
+        val count = SearchRuleLimits.COUNT - factory.size
+        val additions = (1..count).map { factory.first().copy(id = "custom_$it", alias = "") }
+        fun section(entries: List<NativeRouteStore.Rule>) =
+            SearchBackupStore.Bundle(mapOf("rules" to NativeRouteStore.encode(entries)))
+        val mode = SearchImportPolicy.Mode.KEEP_CURRENT
+        val wanted = factory + additions
+        SearchBackupStore.apply(app, SearchBackupStore.preview(app, section(additions), "rules", mode))
+        assertEquals(wanted, NativeRouteStore.loadAll(app))
+        val archive = SearchBackupStore.decode(SearchBackupStore.export(app, setOf("rules")))
+        assertEquals(wanted, NativeRouteStore.decode(archive.sections.getValue("rules")))
+        val overflow = additions.first().copy(id = "one_extra")
+        assertThrows(IllegalArgumentException::class.java) {
+            SearchBackupStore.preview(app, section(listOf(overflow)), "rules", mode)
+        }
+        assertEquals(wanted, NativeRouteStore.loadAll(app))
+    }
+
     @Test fun exactRestoreHasItsOwnPreviewAndKeepsOtherPreferences() = freshInstall {
         val prefs = SearchUiPreferences(showSourceLabels = false, sourceIcons = mapOf("bing" to "chat"))
         OmniUiPreferences.write(app, prefs)

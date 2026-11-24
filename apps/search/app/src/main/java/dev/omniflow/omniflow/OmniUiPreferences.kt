@@ -13,7 +13,7 @@ object OmniUiPreferences {
     @Synchronized fun read(context: Context): SearchUiPreferences {
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
         if (raw == null) return SearchUiPreferences().also { snapshot = it }
-        require(raw.length <= 65536) { "搜索外观配置过大，未覆盖原数据" }
+        require(raw.toByteArray(Charsets.UTF_8).size <= SearchRuleLimits.APPEARANCE_BYTES) { "搜索外观配置过大，未覆盖原数据" }
         val json = JSONObject(raw)
         fun objectMap(obj: JSONObject) = obj.keys().asSequence().associateWith { key ->
             obj.opt(key).takeUnless { it === JSONObject.NULL }
@@ -34,7 +34,7 @@ object OmniUiPreferences {
                 "todos" to value.scopes.todos)))
             .put("sourceIcons", JSONObject(value.sourceIcons))
             .put("showSourceLabels", value.showSourceLabels)
-        require(json.toString().length <= 65536) { "搜索外观配置过大，未覆盖原数据" }
+        require(json.toString().toByteArray(Charsets.UTF_8).size <= SearchRuleLimits.APPEARANCE_BYTES) { "搜索外观配置过大，未覆盖原数据" }
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, json.toString()).commit()) { "搜索外观未保存" }
         snapshot = value
