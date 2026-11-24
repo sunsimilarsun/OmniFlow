@@ -9,13 +9,14 @@ val searchPerf = providers.gradleProperty("searchPerf").orNull == "true"
 android {
     namespace = "dev.omniflow.search"
     compileSdk = 36
+    buildFeatures { buildConfig = true }
 
     defaultConfig {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 39
-        versionName = "0.26.20-dev"
+        versionCode = 40
+        versionName = "0.26.21-dev"
         if (searchPerf) applicationId = "dev.omniflow.search.perftest"
     }
     buildTypes {

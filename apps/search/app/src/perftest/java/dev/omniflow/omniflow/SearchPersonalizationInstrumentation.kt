@@ -174,9 +174,8 @@ class SearchPersonalizationInstrumentation : Instrumentation() {
                 setOverrides(modifiedOverrides)
             }
             step("missing_asset_backup_rejected_before_changes") {
-                val broken = JSONObject(SearchBackupStore.encode(backup))
-                broken.getJSONObject("assets").remove(prepared.value.removePrefix("asset:"))
-                check(runCatching { SearchBackupStore.decode(broken.toString()) }.isFailure)
+                val incomplete = backup.copy(assets = backup.assets - prepared.value.removePrefix("asset:"))
+                check(runCatching { SearchBackupStore.encode(incomplete) }.isFailure)
                 check(SearchButtonIconStore.read(targetContext) == modifiedButtons)
                 check(SearchIconOverrides.read(targetContext) == modifiedOverrides)
             }
