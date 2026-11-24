@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.widget.*
 import android.view.View
@@ -207,7 +209,19 @@ class SearchAdvancedActionsActivity : Activity() {
     private fun previewImport(text: String) {
         val epoch = ++importEpoch; status.text = "正在解析导入预览…"
         val work = SearchAsyncWorker.submit {
-            val result = runCatching { val before = NativeRouteStore.loadAll(applicationContext); before to SearchAdvancedActionImport.preview(text, before) }
+            val result = runCatching {
+                val before = NativeRouteStore.loadAll(applicationContext)
+                val browsers by lazy {
+                    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                    try {
+                        packageManager.queryIntentActivities(webIntent, PackageManager.GET_RESOLVED_FILTER)
+                            .filter { it.filter?.countDataAuthorities() == 0 }
+                            .mapNotNull { it.activityInfo?.packageName }.toSet()
+                    } catch (_: SecurityException) { emptySet() }
+                }
+                before to SearchAdvancedActionImport.preview(text, before) { it in browsers }
+            }
             runOnUiThread { if (epoch == importEpoch && !isFinishing && !isDestroyed) result.onSuccess { pair ->
                 if (resumed) showImport(pair.first, pair.second) else pendingPreview = pair
             }.onFailure { status.text = it.message } }

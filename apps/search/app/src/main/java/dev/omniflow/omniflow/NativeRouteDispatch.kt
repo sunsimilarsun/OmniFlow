@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -184,8 +185,11 @@ object NativeRouteDispatch {
         val target = when (rule.entryType) {
             "open_only" -> pm.getLaunchIntentForPackage(pkg)
                 ?: throw IllegalArgumentException("目标 App 未安装或无可公开启动的入口")
+            "search_page" -> Intent(Intent.ACTION_MAIN).setClassName(pkg, requireNotNull(rule.targetClass))
             "public_intent" -> keywordIntent(rule, route.query).setPackage(pkg)
-            "public_deeplink" -> Intent(Intent.ACTION_VIEW, Uri.parse(route.url)).setPackage(pkg)
+            "public_deeplink" -> Intent(Intent.ACTION_VIEW, Uri.parse(route.url)).setPackage(pkg).apply {
+                rule.targetClass?.let { setClassName(pkg, it) }
+            }
             "public_activity" -> {
                 val cls = rule.targetClass ?: throw IllegalArgumentException("缺少公开 Activity")
                 val requested = ComponentName(pkg, cls)
@@ -195,14 +199,14 @@ object NativeRouteDispatch {
             "public_web" -> Intent(Intent.ACTION_VIEW, Uri.parse(route.url))
             else -> throw IllegalArgumentException("不支持的应用内部搜索接口")
         }
-        if (rule.entryType !in setOf("public_activity", "open_only")) {
+        if (rule.entryType !in setOf("public_activity", "open_only", "search_page")) {
             val resolved = pm.resolveActivity(target, 0)?.activityInfo
             if (rule.entryType == "public_deeplink" && resolved == null) {
                 // Android 11+ package visibility may filter resolveActivity even
                 // though an explicit package-bound startActivity can work.
                 // No implicit browser or other-app fallback is permitted.
                 // The caller catches ActivityNotFoundException if it is absent.
-                require(target.component == null && target.getPackage() == pkg) { "搜索链接必须绑定指定 App" }
+                require(target.component == null && target.getPackage() == pkg) { "未找到指定的应用搜索页面或包名不匹配" }
             } else {
                 require(resolved != null) { "未发现可处理该公开搜索接口的应用" }
                 require(resolved.packageName != activity.packageName && resolved.exported && resolved.enabled &&
@@ -227,6 +231,7 @@ object NativeRouteDispatch {
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         require(currentSession()) { "页面或应用偏好已改变，未执行搜索" }
         activity.startActivity(target)
+        if (rule.manualSearchPage) Toast.makeText(activity, "请在目标应用的搜索页输入关键词", Toast.LENGTH_SHORT).show()
     }
 
     private fun bindKeywordReceiver(activity: Activity, intent: Intent, requested: ComponentName,

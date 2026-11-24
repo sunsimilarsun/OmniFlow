@@ -950,8 +950,11 @@ class SearchSettingsActivity : Activity() {
                          container: LinearLayout, effectiveDefault: String?) {
         val type = when (rule.actionType) {
             "url" -> "网页搜索"
-            "app_search" -> if (rule.entryType == "open_only")
-                "应用启动" else "应用内部搜索"
+            "app_search" -> when (rule.entryType) {
+                "open_only" -> "应用启动"
+                "search_page" -> "应用内搜索 · 在目标应用输入"
+                else -> "应用内部搜索"
+            }
             else -> "快捷入口"
         }
         val label = rule.name + if (effectiveDefault == rule.id) " · 默认" else ""
@@ -1183,9 +1186,9 @@ class SearchSettingsActivity : Activity() {
             setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).secondary)
         })
         val types = listOf("public_intent", "public_deeplink",
-            "public_activity", "public_web", "open_only")
+            "public_activity", "public_web", "open_only", "search_page")
         val titles = listOf("公开搜索 Intent", "公开 Deep Link",
-            "公开 Activity + Extras", "公开网页搜索", "仅打开 App（不传关键词）")
+            "公开 Activity + Extras", "公开网页搜索", "仅打开 App（不传关键词）", "打开搜索页（手动输入）")
         val method = Spinner(this).apply {
             adapter = ArrayAdapter(this@SearchSettingsActivity,
                 android.R.layout.simple_spinner_dropdown_item, titles)
@@ -1198,7 +1201,7 @@ class SearchSettingsActivity : Activity() {
             existing?.intentAction.orEmpty())
         val extraKey = input("关键词 Extra 名称（例如 query）",
             existing?.queryKey ?: "query")
-        val activityClass = input("公开 Activity 全限定类名",
+        val activityClass = input("公开 Activity 全限定类名（Deep Link 可留空）",
             existing?.targetClass.orEmpty())
         val dockSwitch = Switch(this).apply {
             text = "显示在悬浮搜索栏 · 点击立即搜索"
@@ -1210,8 +1213,8 @@ class SearchSettingsActivity : Activity() {
             url.visibility = if (type in setOf("public_deeplink", "public_web")) View.VISIBLE else View.GONE
             action.visibility = if (type in setOf("public_intent", "public_activity")) View.VISIBLE else View.GONE
             extraKey.visibility = action.visibility
-            activityClass.visibility = if (type == "public_activity") View.VISIBLE else View.GONE
-            dockSwitch.visibility = if (type == "open_only") View.GONE else View.VISIBLE
+            activityClass.visibility = if (type in setOf("public_deeplink", "public_activity", "search_page")) View.VISIBLE else View.GONE
+            dockSwitch.visibility = if (SearchSourcePolicy.acceptsQuery("app_search", type)) View.VISIBLE else View.GONE
         }
         method.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?,
@@ -1230,7 +1233,7 @@ class SearchSettingsActivity : Activity() {
                 mode = if (type == "public_web") "system" else "specifiedApp",
                 actionType = "app_search",
                 packageName = packageName.text.toString().trim().ifBlank { null },
-                targetClass = if (type == "public_activity")
+                targetClass = if (type in setOf("public_deeplink", "public_activity", "search_page"))
                     activityClass.text.toString().trim().ifBlank { null } else null,
                 enabled = existing?.enabled ?: true,
                 iconKey = existing?.iconKey ?: "app",
@@ -1239,7 +1242,7 @@ class SearchSettingsActivity : Activity() {
                     action.text.toString().trim() else "",
                 queryKey = if (type in setOf("public_intent", "public_activity"))
                     extraKey.text.toString().trim() else "query",
-                showInDock = type != "open_only" && dockSwitch.isChecked)
+                showInDock = SearchSourcePolicy.acceptsQuery("app_search", type) && dockSwitch.isChecked)
         }
         fun nextRules(rule: NativeRouteStore.Rule) = if (existing == null) rules + rule
             else rules.map { if (it.id == existing.id) rule else it }
@@ -1254,6 +1257,7 @@ class SearchSettingsActivity : Activity() {
                     val payload = if (rule.entryType in setOf("public_deeplink", "public_web"))
                         "生成地址：" + result.url
                     else if (rule.entryType == "open_only") "只打开目标应用主页；不传关键词"
+                    else if (rule.manualSearchPage) "打开 ${rule.targetClass}，请在目标应用输入关键词"
                     else "Action：" + rule.intentAction.ifBlank { "android.intent.action.SEARCH" } +
                         "\nExtra " + rule.queryKey + "：中文 搜索 & 空格"
                     "目标：" + rule.packageName + "\n方式：" + rule.entryType +

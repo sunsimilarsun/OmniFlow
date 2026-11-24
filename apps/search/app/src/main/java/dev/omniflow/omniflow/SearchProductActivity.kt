@@ -471,7 +471,11 @@ class SearchProductActivity : Activity() {
             content.addView(style.label("仅在点击后向该来源提交；系统接受请求不等于功能可用。", 11f, style.sub))
             content.addView(style.button("打开目标", true) { val q = field.text.toString().trim(); if (q.isEmpty()) toast("请输入测试关键词") else { sheet?.dismiss(); launchEntry(entry, q) } })
             modal("测试 ${entry.name}", content)
-        } else confirm("试运行 ${entry.name}？", "将打开已绑定的目标功能，不会切换到其他应用兜底。") { launchEntry(entry, "") }
+        } else {
+            val detail = if (entry.rule?.manualSearchPage == true) "打开指定搜索页后，请在目标应用中输入关键词。"
+                else "将打开已绑定的目标功能，不会切换到其他应用兜底。"
+            confirm("试运行 ${entry.name}？", detail) { launchEntry(entry, "") }
+        }
     }
     private fun launchEntry(entry: SearchEntryPresentation.Row, query: String) {
         entry.systemRef?.let { ref ->

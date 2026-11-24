@@ -566,7 +566,7 @@ object NativeLocalSearch {
                     SearchEntryCatalog.commonSearchFields(rule)
                 val rank = score(fields, rule.name,
                     rule.packageName.orEmpty(), secondary = rule.alias.takeIf { it.isNotBlank() }) ?: return@mapNotNull null
-                Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
+                Item("configured_shortcut", rule.name, configuredSubtitle(rule),
                     packageName = rule.packageName, componentName = rule.targetClass,
                     routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule)
             })
@@ -657,7 +657,7 @@ object NativeLocalSearch {
                             query in SearchQueryBatchPolicy.fold(field)
                         }
                     } ?: return@mapNotNull null
-                Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
+                Item("configured_shortcut", rule.name, configuredSubtitle(rule),
                     packageName = rule.packageName, componentName = rule.targetClass,
                     routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule)
             }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8).toList()
@@ -808,6 +808,9 @@ object NativeLocalSearch {
 
     internal fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
         SearchSourcePolicy.isConfiguredShortcut(rule.actionType, rule.entryType)
+
+    private fun configuredSubtitle(rule: NativeRouteStore.Rule): String =
+        (if (rule.manualSearchPage) "应用内搜索 · 手动输入" else "已配置入口") + " · " + rule.packageName.orEmpty()
 
     internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item, query: String = ""): NativeRouteStore.Resolved {
         val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }

@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URLDecoder
 import java.util.Locale
 import java.util.UUID
 
@@ -34,6 +35,7 @@ object NativeRouteStore {
         val shellLaunch: SearchShellLaunchSpec? = null
     ) {
         val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
+        val manualSearchPage: Boolean get() = actionType == "app_search" && entryType == "search_page"
         val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate ||
             actionType == "intent" && advancedIntent?.let(SearchAdvancedIntentPolicy::needsQuery) == true
         val advancedAction: Boolean get() = actionType in setOf("intent", "shell")
@@ -254,7 +256,7 @@ object NativeRouteStore {
         // All entry methods share the same ID/name/alias/icon validation.
         RouterOpenRule.validateIdentity(rule.id, rule.name, rule.alias, rule.iconKey)
         require(rule.entryType in setOf("public_intent", "public_deeplink",
-            "public_activity", "public_web", "open_only")) { "不支持的应用搜索接入方式" }
+            "public_activity", "public_web", "open_only", "search_page")) { "不支持的应用搜索接入方式" }
         val intentBased = rule.entryType in setOf("public_intent", "public_activity")
         if (!intentBased) require(rule.intentAction.isEmpty() && rule.queryKey == "query") {
             "非 Intent 接口不允许附加关键词 Extras"
@@ -272,7 +274,8 @@ object NativeRouteStore {
                 "不能将搜索词写入凭据字段"
             }
         }
-        if (rule.entryType == "public_activity") {
+        if (rule.entryType == "public_activity" || rule.manualSearchPage ||
+            (rule.entryType == "public_deeplink" && rule.targetClass != null)) {
             require(!rule.targetClass.isNullOrBlank()) { "公开 Activity 类名不能为空" }
             RouterOpenRule.parse(mapOf("id" to rule.id, "name" to rule.name,
                 "alias" to rule.alias, "mode" to "specifiedApp", "actionType" to "activity",
@@ -281,10 +284,19 @@ object NativeRouteStore {
         }
         if (rule.entryType in setOf("public_deeplink", "public_web")) {
             require(rule.urlTemplate.contains("{query}")) { "应用搜索地址需要 {query}" }
-            val scheme = URI.create(rule.urlTemplate.replace("{query}", "safe")).scheme
-                ?.lowercase(Locale.ROOT)
+            val uri = RouterOpenRule.fixedTargetUri(rule.urlTemplate)
+            val scheme = uri.scheme?.lowercase(Locale.ROOT)
+            if (scheme == "market") {
+                val keywordFields = rule.urlTemplate.substringAfter('?', "").split('&').filter { field ->
+                    URLDecoder.decode(field.substringBefore('='), "UTF-8") == "q" || "{query}" in field
+                }
+                require(uri.rawAuthority == "search" && uri.rawPath in setOf("", "/") &&
+                    uri.rawFragment == null && keywordFields == listOf("q={query}")) {
+                    "商店搜索需要 market://search 和唯一的 q={query} 关键词参数"
+                }
+            }
             require(scheme !in setOf("tel", "sms", "smsto", "mms", "mmsto",
-                "mailto", "market", "callto", "geo")) {
+                "mailto", "callto", "geo")) {
                 "电话、短信、邮件与其他非搜索 Scheme 不能作为应用内部搜索"
             }
             RouterOpenRule.parse(mapOf("id" to rule.id, "name" to rule.name,
@@ -294,13 +306,12 @@ object NativeRouteStore {
                 "urlTemplate" to rule.urlTemplate, "enabled" to rule.enabled,
                 "iconKey" to rule.iconKey))
             if (rule.entryType == "public_web") {
-                val uri = URI.create(rule.urlTemplate.replace("{query}", "safe"))
-                require(uri.scheme?.lowercase(Locale.ROOT) in setOf("http", "https")) {
+                require(scheme in setOf("http", "https")) {
                     "公开网页模板仅支持 HTTP/HTTPS"
                 }
             }
         } else require(rule.urlTemplate.isBlank()) { "此接入方式不需要网址模板" }
-        if (rule.entryType !in setOf("public_activity")) {
+        if (rule.entryType !in setOf("public_activity", "public_deeplink", "search_page")) {
             require(rule.targetClass.isNullOrBlank()) { "此接入方式不需要 Activity 类名" }
         }
         require(rule.mode == if (rule.entryType == "public_web") "system" else "specifiedApp") {
@@ -422,7 +433,7 @@ object NativeRouteStore {
             return Resolved(rule, url, query)
         }
         if (rule.actionType == "app_search") {
-            if (rule.entryType == "open_only") return Resolved(rule, "", "")
+            if (rule.entryType == "open_only" || rule.manualSearchPage) return Resolved(rule, "")
             require(query.isNotBlank()) { "请输入应用内部搜索关键词" }
             val url = if (rule.entryType in setOf("public_deeplink", "public_web"))
                 rule.urlTemplate.replace("{query}", encodeQueryComponent(query)) else ""

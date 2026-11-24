@@ -13,7 +13,7 @@ internal object SearchAdvancedActionImport {
                    val reason: String? = null, val notes: List<String> = emptyList(), val duplicate: Boolean = false)
     data class Preview(val rows: List<Row>, val notes: List<String>)
 
-    fun preview(raw: String, current: List<NativeRouteStore.Rule>): Preview {
+    fun preview(raw: String, current: List<NativeRouteStore.Rule>, isBrowser: (String) -> Boolean = { false }): Preview {
         SearchImportPolicy.checkShape(raw)
         requireStrictEscapes(raw)
         val root = JSONObject(raw)
@@ -33,7 +33,7 @@ internal object SearchAdvancedActionImport {
                 for (i in 0 until list.length()) {
                     val row = list.optJSONObject(i)
                     val label = (row?.opt("name") as? String)?.take(60) ?: "第${i + 1}项"
-                    result += runCatching { convert(source, requireNotNull(row) { "条目必须是对象" }) }
+                    result += runCatching { convert(source, requireNotNull(row) { "条目必须是对象" }, isBrowser) }
                         .getOrElse { Row(source, label, null, it.message ?: "无法转换") }
                 }
             }
@@ -66,7 +66,7 @@ internal object SearchAdvancedActionImport {
         return (expected + selected).also(NativeRouteStore::validateAll)
     }
 
-    private fun convert(source: String, row: JSONObject): Row {
+    private fun convert(source: String, row: JSONObject, isBrowser: (String) -> Boolean): Row {
         val known = setOf("name", "url", "pkgName", "externUrl", "tag", "targetClass", "otherArg", "order", "state", "priority", "icon", "feature",
             "appName", "ownerPkgName", "shortcutId", "intentUri", "userId")
         val unknown = row.keys().asSequence().toSet() - known
@@ -74,7 +74,6 @@ internal object SearchAdvancedActionImport {
         fun text(key: String): String = if (!row.has(key) || row.isNull(key)) "" else row.get(key) as? String ?: error("$key 必须为文本")
         val name = text("name").also { require(it.isNotBlank() && it.length <= 60) { "名称为空或超过60字符" } }
         require(text("otherArg").isBlank()) { "otherArg非空，参数语义不明确；请在高级编辑器手动配置" }
-        require(text("externUrl").isBlank()) { "externUrl非空，不能猜测主入口/备用入口关系；请手动配置" }
         require(!row.has("userId")) { "userId不能无损迁移到普通Intent；请明确使用Shell --user或工作资料标准入口" }
         val pkg = text("pkgName").takeIf(String::isNotEmpty)
         pkg?.let { require(SourceIconSpec.validPackage(it)) { "pkgName无效" } }
@@ -83,17 +82,38 @@ internal object SearchAdvancedActionImport {
         val tag = text("tag")
         val alias = tag.takeIf { Regex("[A-Za-z0-9_-]{1,20}").matches(it) }.orEmpty()
         val notes = mutableListOf<String>()
+        val url = text("url")
+        if (text("externUrl").isNotBlank()) {
+            require(source == "search" && url.isBlank() && component != null) {
+                "externUrl非空，不能猜测主入口/备用入口关系；请手动配置"
+            }
+            notes += "导入指定的搜索页面，备用地址 externUrl 未迁移"
+        }
         if (tag.isNotEmpty() && alias.isEmpty()) notes += "tag不符合Search别名格式，未迁移"
         if (text("icon").isNotEmpty()) notes += "图标引用无图片数据，使用默认图标"
         val base = NativeRouteStore.Rule("import_pending", name, alias, "", "system", enabled = false, iconKey = "app", showInDock = false)
         val converted = if (source == "search") {
-            val url = text("url")
-            require(url.isNotBlank()) { "缺少网址模板；仅有包/类名不能证明搜索Action、关键词Extra或参数协议，请手动配置" }
             val template = url.replace("%s", "{query}").replace("%q", "{query}")
-            if ("{query}" in template && (template.startsWith("https://", true) || template.startsWith("http://", true))) {
-                base.copy(urlTemplate = template, mode = if (pkg == null) "system" else "specifiedApp", packageName = pkg,
-                    targetClass = component?.let(ComponentName::unflattenFromString)?.className, iconKey = "globe", showInDock = true)
-            } else intentRule(base, SearchAdvancedIntentSpec(Intent.ACTION_VIEW, template, packageName = pkg, component = component))
+            val web = template.startsWith("https://", true) || template.startsWith("http://", true)
+            val className = component?.let(ComponentName::unflattenFromString)?.className
+            when {
+                template.isBlank() -> {
+                    require(className != null) { "缺少搜索模板或指定的搜索页面" }
+                    notes += "打开指定搜索页，请在目标应用中输入关键词"
+                    base.copy(actionType = "app_search", entryType = "search_page", mode = "specifiedApp",
+                        packageName = pkg, targetClass = className)
+                }
+                "{query}" !in template -> intentRule(base, SearchAdvancedIntentSpec(Intent.ACTION_VIEW,
+                    template, packageName = pkg, component = component))
+                web && (pkg == null || isBrowser(pkg)) ->
+                    base.copy(urlTemplate = template, mode = if (pkg == null) "system" else "specifiedApp",
+                        packageName = pkg, targetClass = className, iconKey = "globe", showInDock = true)
+                else -> {
+                    require(pkg != null) { "应用搜索链接缺少目标包名" }
+                    base.copy(actionType = "app_search", entryType = "public_deeplink", mode = "specifiedApp",
+                        packageName = pkg, targetClass = className, urlTemplate = template, showInDock = true)
+                }
+            }
         } else {
             val raw = text("intentUri").also { require(it.isNotBlank()) { "shortcut缺少intentUri" } }
             when {
@@ -108,6 +128,10 @@ internal object SearchAdvancedActionImport {
                 }
                 else -> intentRule(base, SearchAdvancedIntentSpec(Intent.ACTION_VIEW, raw, packageName = pkg, component = component))
             }
+        }
+        if (source == "search" && converted.acceptsQuery) {
+            notes += if (converted.actionType == "app_search") "应用内搜索 · 关键词传给 ${converted.packageName}"
+                else "网页搜索 · " + (converted.packageName ?: "由系统打开")
         }
         NativeRouteStore.validateAll(listOf(converted))
         return Row(source, name, converted.copy(id = "evo_" + fingerprint(converted)), notes = notes)
