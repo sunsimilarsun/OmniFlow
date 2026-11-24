@@ -952,7 +952,7 @@ class SearchSettingsActivity : Activity() {
             "url" -> "网页搜索"
             "app_search" -> when (rule.entryType) {
                 "open_only" -> "应用启动"
-                "search_page" -> "应用内搜索 · 在目标应用输入"
+                "search_page" -> rule.searchPageLabel
                 else -> "应用内部搜索"
             }
             else -> "快捷入口"
@@ -1189,7 +1189,7 @@ class SearchSettingsActivity : Activity() {
         val types = listOf("public_intent", "public_deeplink",
             "public_activity", "public_web", "open_only", "search_page")
         val titles = listOf("公开搜索 Intent", "公开 Deep Link",
-            "公开 Activity + Extras", "公开网页搜索", "仅打开 App（不传关键词）", "打开搜索页（手动输入）")
+            "公开 Activity + Extras", "公开网页搜索", "仅打开 App（不传关键词）", "打开搜索页（QQ、微信支持自动填词）")
         val method = Spinner(this).apply {
             adapter = ArrayAdapter(this@SearchSettingsActivity,
                 android.R.layout.simple_spinner_dropdown_item, titles)
@@ -1258,7 +1258,8 @@ class SearchSettingsActivity : Activity() {
                     val payload = if (rule.entryType in setOf("public_deeplink", "public_web"))
                         "生成地址：" + result.url
                     else if (rule.entryType == "open_only") "只打开目标应用主页；不传关键词"
-                    else if (rule.manualSearchPage) "打开 ${rule.targetClass}，请在目标应用输入关键词"
+                else if (rule.fillTarget != null) "开启搜索填词服务后，会把测试关键词填入目标搜索框"
+                else if (rule.manualSearchPage) "打开 ${rule.targetClass}，请在目标应用输入关键词"
                     else "Action：" + rule.intentAction.ifBlank { "android.intent.action.SEARCH" } +
                         "\nExtra " + rule.queryKey + "：中文 搜索 & 空格"
                     "目标：" + rule.packageName + "\n方式：" + rule.entryType +

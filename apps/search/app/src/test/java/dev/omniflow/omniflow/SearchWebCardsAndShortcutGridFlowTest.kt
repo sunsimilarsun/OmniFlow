@@ -33,7 +33,7 @@ import org.robolectric.util.ReflectionHelpers
  * fixture; tests never fetch a page or assert that a third-party app rendered its destination. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "zh-rCN-w360dp-h800dp-mdpi",
-    shadows = [StandardAppSearchPackageManagerShadow::class, StandardAppSearchManagerShadow::class])
+    shadows = [StandardAppSearchPackageManagerShadow::class, StandardAppSearchManagerShadow::class, MessagingWindowShadow::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class SearchWebCardsAndShortcutGridFlowTest {
     private val app get() = RuntimeEnvironment.getApplication()
@@ -181,6 +181,42 @@ class SearchWebCardsAndShortcutGridFlowTest {
             val afterRestore = NativeRouteStore.loadAll(app)
             assertEquals(choices, afterRestore)
             assertTrue(afterRestore.none { it.dockVisible })
+        }
+    }
+
+    @Test fun tappingARestoredMessagingDockTileFillsItsSearchFieldOnce() {
+        background {
+            NativeRouteStore.save(app, NativeRouteStore.decode(oldMessagingRules(3)) + source)
+        }
+        val service = Robolectric.buildService(MessagingSearchAccessibilityService::class.java).create()
+        try {
+            MessagingTestWindow.connect(service.get())
+            main { controller, panel ->
+                val query = "周末 & 50% + 🙂"
+                panel.input.setText(query)
+                for ((name, component) in messagingPages) {
+                    val target = requireNotNull(MessagingSearchTarget.forPage(component.packageName, component.className))
+                    fun tile() = views(panel.sources).firstOrNull { it.contentDescription == "立即使用 $name 搜索" }
+                    await("restored messaging dock") { tile()?.isShown == true }
+                    val writes = mutableListOf<CharSequence>()
+                    val field = MessagingTestWindow.control(target, 42, true)
+                    shadowOf(field).setOnPerformActionListener { action, args ->
+                        assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, action)
+                        writes.add(requireNotNull(args.getCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)))
+                        true
+                    }
+                    MessagingWindowShadow.root = null
+                    assertTrue(requireNotNull(tile()).performClick())
+                    assertEquals(component, launch(controller.get()).component)
+                    assertTrue(writes.isEmpty())
+                    MessagingWindowShadow.root = field
+                    repeat(2) { MessagingTestWindow.event(service.get(), target, 42) }
+                    assertEquals(listOf(query), writes)
+                }
+            }
+        } finally {
+            MessagingWindowShadow.root = null
+            service.destroy()
         }
     }
 

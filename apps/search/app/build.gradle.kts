@@ -15,8 +15,8 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 43
-        versionName = "0.26.24-dev"
+        versionCode = 44
+        versionName = "0.26.25-dev"
         if (searchPerf) applicationId = "dev.omniflow.search.perftest"
     }
     buildTypes {

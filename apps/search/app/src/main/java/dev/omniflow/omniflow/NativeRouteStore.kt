@@ -36,6 +36,10 @@ object NativeRouteStore {
     ) {
         val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
         val manualSearchPage: Boolean get() = SearchSourcePolicy.isManualSearchPage(actionType, entryType)
+        internal val fillTarget: MessagingSearchTarget? get() =
+            if (manualSearchPage) MessagingSearchTarget.forPage(packageName, targetClass) else null
+        internal val searchPageLabel: String get() =
+            if (fillTarget != null) "应用内搜索 · 可自动填词" else "应用内搜索 · 手动输入"
         val canShowInDock: Boolean get() = SearchSourcePolicy.canShowInDock(actionType, entryType)
         val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate ||
             actionType == "intent" && advancedIntent?.let(SearchAdvancedIntentPolicy::needsQuery) == true
@@ -443,7 +447,8 @@ object NativeRouteStore {
             return Resolved(rule, url, query)
         }
         if (rule.actionType == "app_search") {
-            if (rule.entryType == "open_only" || rule.manualSearchPage) return Resolved(rule, "")
+            if (rule.manualSearchPage) return Resolved(rule, "", if (rule.fillTarget != null) query else "")
+            if (rule.entryType == "open_only") return Resolved(rule, "")
             require(query.isNotBlank()) { "请输入应用内部搜索关键词" }
             val url = if (rule.entryType in setOf("public_deeplink", "public_web"))
                 rule.urlTemplate.replace("{query}", encodeQueryComponent(query)) else ""

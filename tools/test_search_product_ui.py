@@ -28,8 +28,9 @@ class ProductUiSourceTest(unittest.TestCase):
         self.assertEqual(sum(a.get(NS+'exported') == 'true' for a in activities), 1)
     def test_service_guards_preserved(self):
         services = ET.parse(APP/'AndroidManifest.xml').findall('./application/service')
-        self.assertEqual(len(services), 3)
-        self.assertTrue(all(s.get(NS+'permission') in {'android.permission.BIND_VOICE_INTERACTION','android.permission.BIND_SPEECH_RECOGNITION'} for s in services))
+        self.assertCountEqual([s.get(NS+'permission') for s in services], [
+            'android.permission.BIND_VOICE_INTERACTION', 'android.permission.BIND_VOICE_INTERACTION',
+            'android.permission.BIND_SPEECH_RECOGNITION', 'android.permission.BIND_ACCESSIBILITY_SERVICE'])
     def test_minimal_runtime_permissions(self):
         permissions = {p.get(NS+'name') for p in ET.parse(APP/'AndroidManifest.xml').findall('uses-permission')}
         self.assertEqual(permissions, {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR', 'android.permission.CAMERA'})

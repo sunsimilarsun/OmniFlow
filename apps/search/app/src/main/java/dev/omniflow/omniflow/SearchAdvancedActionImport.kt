@@ -99,7 +99,8 @@ internal object SearchAdvancedActionImport {
             when {
                 template.isBlank() -> {
                     require(className != null) { "缺少搜索模板或指定的搜索页面" }
-                    notes += "打开指定搜索页，请在目标应用中输入关键词"
+                    notes += if (MessagingSearchTarget.forPage(pkg, className) != null)
+                        "开启搜索填词服务后，可自动填入关键词" else "打开指定搜索页，请在目标应用中输入关键词"
                     base.copy(actionType = "app_search", entryType = "search_page", mode = "specifiedApp",
                         packageName = pkg, targetClass = className, showInDock = true)
                 }

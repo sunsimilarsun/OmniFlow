@@ -84,7 +84,7 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         root = ET.parse(APP / "AndroidManifest.xml").getroot()
         self.assertEqual({p.get(NS+"name") for p in root.findall("uses-permission")},
             {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
-        self.assertEqual(len(root.findall("application/service")),3)
+        self.assertEqual(len(root.findall("application/service")), 4)
         self.assertFalse(root.findall("application/provider"))
     def test_search_closing_does_not_remove_settings_task(self):
         nav = text("SearchSettingsNavigation")

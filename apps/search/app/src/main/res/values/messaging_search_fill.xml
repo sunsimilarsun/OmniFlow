@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="messaging_search_fill_label">QQ、微信搜索填词</string>
+    <string name="messaging_search_fill_description">在 OmniFlow Search 中点选 QQ 或微信后，查找该应用的搜索框，填入本次关键词。若搜索页无法直接打开，会尝试点击该应用首页的搜索入口。任务在十秒后结束。</string>
+</resources>

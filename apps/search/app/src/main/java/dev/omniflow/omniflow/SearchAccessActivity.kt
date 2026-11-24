@@ -376,6 +376,13 @@ class SearchAccessActivity : Activity() {
         }
         section("普通模式 · 可用", "应用、公开搜索和手动入口不要求 Root 或默认助手。系统快捷方式、联系人和日程各有独立授权条件。")
         dataPermissions()
+        val fillStatus = if (MessagingSearchAccessibilityService.isConnected) "服务已连接" else "服务未连接"
+        section("QQ、微信搜索填词", "$fillStatus。点选 QQ 或微信搜索后，自动填入本次关键词。可在系统无障碍设置中开启或关闭。") {
+            button(this, "打开系统无障碍设置") {
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    .onFailure { notice("系统无障碍设置无法打开，请从手机设置中进入") }
+            }
+        }
         val current = state
         val guidance = SearchAssistantRecoveryPolicy.describe(current)
         section("助手权限", buildString {

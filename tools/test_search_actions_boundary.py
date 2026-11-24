@@ -21,12 +21,9 @@ class SearchActionsBoundaryTest(unittest.TestCase):
         features = {node.get(NS + "name"): node for node in root.findall("uses-feature")}
         for name in ("android.hardware.camera", "android.hardware.camera.any", "android.hardware.camera.autofocus"):
             self.assertEqual(features[name].get(NS + "required"), "false")
-        # The only services remain Android-bound assistant services, never a camera/overlay daemon.
-        services = root.findall("./application/service")
-        self.assertEqual(len(services), 3)
-        for node in services:
-            self.assertIn(node.get(NS + "permission"), {
-                "android.permission.BIND_VOICE_INTERACTION", "android.permission.BIND_SPEECH_RECOGNITION"})
+        self.assertCountEqual([node.get(NS + "permission") for node in root.findall("./application/service")], [
+            "android.permission.BIND_VOICE_INTERACTION", "android.permission.BIND_VOICE_INTERACTION",
+            "android.permission.BIND_SPEECH_RECOGNITION", "android.permission.BIND_ACCESSIBILITY_SERVICE"])
 
     def test_new_tool_pages_are_private_and_use_safe_theme(self):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()

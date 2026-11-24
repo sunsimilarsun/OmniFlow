@@ -467,7 +467,7 @@ class SearchProductActivity : Activity() {
     }
     private fun test(entry: SearchEntryPresentation.Row) {
         if (!entry.enabled || busy) { toast("入口已停用或正在保存"); return }
-        if (entry.rule?.let { it.acceptsQuery || it.needsShortcutInput } == true) {
+        if (entry.rule?.let { it.acceptsQuery || it.needsShortcutInput || it.fillTarget != null } == true) {
             val content = vertical(); val field = style.input("本次测试关键词", "")
             content.addView(field)
             content.addView(style.label("仅在点击后向该来源提交；系统接受请求不等于功能可用。", 11f, style.sub))
