@@ -19,7 +19,9 @@ class ProductUiSourceTest(unittest.TestCase):
     def test_private_product_activity(self):
         root = ET.parse(APP / 'AndroidManifest.xml').getroot()
         activities = root.findall('./application/activity')
-        self.assertEqual(len(activities), 6)
+        required = {'SearchPersonalActivity', 'SearchBackupActivity', 'SearchSettingsHubActivity', 'SearchIconSettingsActivity', 'SearchAppearanceEditorActivity'}
+        self.assertTrue(required <= {a.get(NS+'name').split('.')[-1] for a in activities})
+        self.assertTrue(all(a.get(NS+'exported') == 'false' for a in activities if a.get(NS+'name').split('.')[-1] in required))
         product = next(a for a in activities if a.get(NS+'name').endswith('SearchProductActivity'))
         self.assertEqual(product.get(NS+'exported'), 'false')
         self.assertEqual(product.get(NS+'theme'), '@style/Theme.OmniFlowSearch.SafePage')
@@ -30,7 +32,7 @@ class ProductUiSourceTest(unittest.TestCase):
         self.assertTrue(all(s.get(NS+'permission') in {'android.permission.BIND_VOICE_INTERACTION','android.permission.BIND_SPEECH_RECOGNITION'} for s in services))
     def test_minimal_runtime_permissions(self):
         permissions = {p.get(NS+'name') for p in ET.parse(APP/'AndroidManifest.xml').findall('uses-permission')}
-        self.assertEqual(permissions, {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'})
+        self.assertEqual(permissions, {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR', 'android.permission.CAMERA'})
     def test_new_session_task_flags_preserved(self):
         main=next(a for a in ET.parse(APP/'AndroidManifest.xml').findall('./application/activity') if a.get(NS+'name').endswith('SearchMainActivity'))
         for key,value in {'launchMode':'singleTask','excludeFromRecents':'true','clearTaskOnLaunch':'true'}.items(): self.assertEqual(main.get(NS+key),value)
@@ -93,12 +95,21 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchDisplayOptions.kt','search_product_display_v1', 'write_nonce', '.commit()', 'SearchProductPolicy.fontScale', 'SearchProductPolicy.material')
         self.assertNotIn('defaultRuleId',self.code('SearchDisplayOptions.kt'))
     def test_show_actual_permissions_not_simulated(self):
-        self.contains('SearchProductActivity.kt','checkSelfPermission', 'requestPermissions(', 'onRequestPermissionsResult', '未授权；其他搜索功能不受影响')
+        self.contains('SearchAccessActivity.kt','checkSelfPermission', 'requestPermissions(',
+                      'onRequestPermissionsResult', 'permissionGranted(key)')
+        product = self.code('SearchProductActivity.kt')
+        self.assertNotIn('requestPermissions(', product)
+        self.assertNotIn('private fun permissions(', product)
+        self.assertIn('redirectedPermissions = true', product)
+        self.assertIn('SearchSettingsNavigation.access(this)', product)
     def test_preserve_advanced_edit_recovery(self):
-        self.contains('SearchProductActivity.kt','SearchSettingsActivity::class.java','高级规则管理', '损坏隔离')
+        self.contains('SearchProductActivity.kt','SearchSettingsActivity::class.java','高级规则管理')
+        self.contains('SearchSettingsActivity.kt','exportCorruptBackup()', '复制此前隔离的损坏规则备份')
     def test_no_fake_full_completion_status(self):
         self.contains('SearchEntryPresentation.kt','配置有效 · 实际功能待验证')
-        self.contains('SearchProductActivity.kt','不是 Android 配置格式','尚未接入')
+        self.contains('SearchProductActivity.kt','发现、系统接收请求与用户确认功能到达是不同状态。', 'SearchSettingsNavigation.backup(this)')
+        self.contains('SearchSettingsNavigation.kt','if (page == "data") { backup(context); return }')
+        self.assertNotIn('差异预览、配置合并和删除撤销尚未接入此页面', self.code('SearchProductActivity.kt'))
     def test_scan_cancellable_without_fake_percent(self):
         self.contains('SearchCatalogActivity.kt','isIndeterminate = true', 'cancelScan()', 'scanSignal?.cancel()', 'generation++', '已载入候选保留')
         self.assertNotIn('scanProgress +',self.code('SearchCatalogActivity.kt'))
@@ -110,7 +121,7 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchCatalogActivity.kt','addOnLayoutChangeListener', 'compact', 'NativeSearchIconResolver.load')
     def test_static_results_still_filtered_and_deduplicated(self):
         self.contains('SearchResultScope.kt','"static_shortcut"')
-        self.contains('SearchMainActivity.kt','NativeStaticShortcutStore.search', '"static_shortcut" -> "shortcut:"', 'staticReadFailed')
+        self.contains('SearchMainActivity.kt','SearchStaticShortcutQuery.search', '"static_shortcut" -> "shortcut:"', 'staticReadFailed')
     def test_safe_background_writes_and_foreground_launch(self):
         self.contains('SearchProductActivity.kt','worker.shutdown()', 'if (!resumed || epoch != generation', 'NativeRouteStore.resolve', 'if (busy || isFinishing || isDestroyed) return')
     def test_version_advances_both_parents(self):

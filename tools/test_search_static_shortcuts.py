@@ -29,7 +29,7 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         root = ET.parse(ROOT / "apps/search/app/src/main/AndroidManifest.xml").getroot()
         ns = '{http://schemas.android.com/apk/res/android}'
         self.assertEqual({p.get(ns + 'name') for p in root.findall('uses-permission')},
-            {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'})
+            {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR', 'android.permission.CAMERA'})
 
     def test_scan_does_not_start_activities(self):
         code = self.read("NativeStaticShortcuts.kt")
@@ -108,10 +108,12 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
 
     def test_saved_selection_search_and_scope(self):
         code = self.read('SearchMainActivity.kt')
-        self.assertIn('NativeStaticShortcutStore.search', code)
+        self.assertIn('SearchStaticShortcutQuery.search', code)
+        self.assertIn('NativeStaticShortcutStore.load(context)', self.read('SearchStaticShortcutQuery.kt'))
         self.assertIn('queryScopes.apps', code)
         self.assertIn('staticReadFailed', code)
-        self.assertIn('NativeStaticShortcutStore.openAsync(this, hit, { resumedForInput && session == sessionGeneration })', code)
+        self.assertIn('NativeStaticShortcutStore.openAsync(this, hit,', code)
+        self.assertIn('{ currentResult(raw, queryGeneration) && session == sessionGeneration }', code)
         self.assertIn('"static_shortcut" -> "shortcut:"', code)
 
     def test_full_directory_has_management_and_deduplication(self):
@@ -130,9 +132,11 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         self.assertIn('scanTask?.cancel(true)', code)
         self.assertIn('generation != epoch', code)
         self.assertIn('NativeStaticShortcuts.launch(this, prepared, resumed && generation == epoch)', code)
-        self.assertIn('NativeStaticShortcuts.launch(activity, prepared, isCurrentSession())',
-                      self.read('NativeStaticShortcutStore.kt'))
-        self.assertIn('isCurrentSession && SearchShortcutHost.isVisible(activity)', self.read('NativeStaticShortcuts.kt'))
+        store = self.read('NativeStaticShortcutStore.kt')
+        launch_guard = store.split('NativeStaticShortcuts.launchInSession(activity, prepared) {', 1)[1].split('}', 1)[0]
+        for guard in ('epoch == revision', 'decoded.isCurrent(source)', 'isCurrentSession()'):
+            self.assertIn(guard, launch_guard)
+        self.assertIn('currentSession() && SearchShortcutHost.isVisible(activity)', self.read('NativeStaticShortcuts.kt'))
         visible = self.read('SearchShortcutHost.kt')
         for guard in ('!activity.isFinishing', '!activity.isDestroyed', 'isAttachedToWindow',
                       'decor.isShown', 'decor.windowToken != null'):

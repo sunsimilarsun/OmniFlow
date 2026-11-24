@@ -16,18 +16,20 @@ class QueryWindowWiring(unittest.TestCase):
         self.assertNotIn('prepare(', s)
     def test_static_full_query_single_dispatch(self):
         s = source('SearchMainActivity')
-        block = s.split('val staticQueries =', 1)[1].split('val staticItems =', 1)[0]
+        block = s.split('val staticQueries =', 1)[1].split('fun provider(', 1)[0]
         self.assertIn('listOf(actual)', block)
         self.assertIn('choicesReady', block)
         self.assertNotIn('NativeStaticShortcutStore.search(', s)
-        self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, signal)', block)
+        self.assertEqual(block.count('SearchStaticShortcutQuery.search(applicationContext, query, staticSignal, false)'), 1)
+        self.assertIn('SearchQueryBatchPolicy.collect(staticQueries, checkEnrichment', s)
+        self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, enrichmentSignal)', s)
     def test_static_hide_before_scoring(self):
         s = source('SearchStaticShortcutQuery')
         self.assertLess(s.index('!includeOwner(ref.owner)'), s.index('SearchCandidatePolicy.rank'))
     def test_static_real_fields_and_existing_matcher(self):
         s = source('SearchStaticShortcutQuery')
         self.assertIn('listOf(ref.label, ref.appLabel, ref.owner)', s)
-        self.assertIn('NativeLocalSearch.reading(value)', s)
+        self.assertIn('NativeLocalSearch.readingForMatching(value)', s)
         self.assertIn('NativeAppNameMatcher.rank', s)
         self.assertIn('NativeStaticShortcutStore.item(ref, rank)', s)
     def test_static_identity_not_recreated(self):
@@ -60,8 +62,8 @@ class QueryWindowWiring(unittest.TestCase):
     def test_ui_uses_same_query_projection(self):
         s = source('SearchMainActivity')
         self.assertIn('windows?.page(resultScope)', s)
-        self.assertIn('b.issues, b.windows)', s)
-        self.assertIn('issues, batch.windows)', s)
+        self.assertIn('presentBatch(query, cached.batch)', s)
+        self.assertIn('safe.issues, safe.windows, safe.pendingSources)', s)
         selection = s.split('private fun selectResultScope', 1)[1].split('private fun restoreScopeScroll', 1)[0]
         self.assertNotIn('scheduleSearch(', selection)
         self.assertNotIn('searchJoint(', selection)

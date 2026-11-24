@@ -14,22 +14,26 @@ import android.service.voice.VoiceInteractionService
 internal object SearchAssistantAccess {
     const val REQUEST_ROLE = 3180
     data class State(val roleHeld: Boolean, val voiceActive: Boolean,
-                     val hostStatus: String, val roleQueryFailed: Boolean) {
+                     val hostStatus: String, val roleQueryFailed: Boolean,
+                     val voiceQueryFailed: Boolean = false) {
         val hostGranted get() = hostStatus == "available"
         val effectiveMode get() = SearchAccessPolicy.effectiveMode(voiceActive, hostGranted)
+        val needsReselection get() = roleHeld && !roleQueryFailed && !voiceQueryFailed && !voiceActive
     }
 
-    fun active(context: Context): Boolean = runCatching {
+    fun active(context: Context): Boolean = activeOrNull(context) == true
+
+    fun activeOrNull(context: Context): Boolean? = try {
         VoiceInteractionService.isActiveService(context,
             ComponentName(context, SearchVoiceInteractionService::class.java))
-    }.getOrDefault(false)
+    } catch (_: RuntimeException) { null }
 
     fun inspect(context: Context): State {
         var roleFailed = false
         val roleHeld = if (Build.VERSION.SDK_INT >= 29) try {
             context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
         } catch (_: RuntimeException) { roleFailed = true; false } else false
-        val voice = active(context)
+        val voice = activeOrNull(context)
         val host = if (Build.VERSION.SDK_INT < 25) "unsupported" else try {
             val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             when {
@@ -39,7 +43,7 @@ internal object SearchAssistantAccess {
             }
         } catch (_: IllegalStateException) { "user_locked" }
           catch (_: RuntimeException) { "query_failed" }
-        return State(roleHeld, voice, host, roleFailed)
+        return State(roleHeld, voice == true, host, roleFailed, voiceQueryFailed = voice == null)
     }
 
     fun request(activity: Activity) {
@@ -58,6 +62,9 @@ internal object SearchAssistantAccess {
         }
         openSettings(activity)
     }
+
+    /** Explicit recovery action: Android's settings remain responsible for the user's selection. */
+    fun reselect(activity: Activity) = openSettings(activity)
 
     fun openSettings(activity: Activity) {
         // No resolveActivity preflight: a filtered query is not proof the system cannot open it.

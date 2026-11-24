@@ -88,7 +88,10 @@ class SearchCompactSourceTest(unittest.TestCase):
         self.assertIn("loadSettingsAndSources()", failure)
         present = function(main, "presentCurrentResults")
         self.assertIn("cached.raw == query", present)
-        self.assertIn("renderResults(query,", present)
+        self.assertIn("presentBatch(query, cached.batch)", present)
+        delivery = function(main, "presentBatch")
+        self.assertIn("hasPermission(Manifest.permission.READ_CONTACTS)", delivery)
+        self.assertIn("SearchResultWindow.withPersonalAccess", delivery)
         self.assertNotIn("scheduleSearch(", present)
 
     def test_dock_rectangles_and_query_only_identity(self):
@@ -100,13 +103,14 @@ class SearchCompactSourceTest(unittest.TestCase):
         self.assertIn("sourceRules.filter { it.dockVisible }", code("SearchMainActivity.kt"))
         self.assertNotIn("sources.addView(manage", panel)
 
-    def test_category_strip_has_one_stationary_glass_surface(self):
+    def test_category_items_have_separate_glass_surfaces(self):
         panel = code("FloatingSearchPanel.kt")
         surfaces = panel.split("fun glassSurfaces()", 1)[1].split("fun selected", 1)[0]
-        self.assertIn("surface, dock, scopeSurface", surfaces)
+        self.assertIn("scopeTabs.glassSurfaces()", surfaces)
         self.assertIn("scopeSurface.addView(scopeTabs", panel)
-        self.assertIn("scopeSurface.background = style.glass(17, backgroundBlur)", panel)
-        self.assertNotIn("scopeTabs", surfaces)
+        self.assertIn("scopeSurface.setBackgroundColor(Color.TRANSPARENT)", panel)
+        self.assertIn("scopeTabs.setSeparateGlass(true)", panel)
+        self.assertNotIn("surface, dock, scopeSurface", surfaces)
         self.assertNotIn("sources", surfaces)
         self.assertNotIn("translationX", panel)
 
@@ -114,9 +118,12 @@ class SearchCompactSourceTest(unittest.TestCase):
         main = code("SearchMainActivity.kt")
         landing = function(main, "showLanding")
         self.assertNotIn("resultHeading(", landing)
-        self.assertIn("panel.card(rule.name,", landing)
+        self.assertIn("panel.addShortcutCard(panel.shortcutCardWithIcon(rule.name,", landing)
+        self.assertIn("loadSourceIcon(rule, image, iconGeneration)", landing)
         self.assertIn('panel.card("发现入口",', landing)
-        self.assertIn('panel.resultHeading("本机结果",', main)
+        results = function(main, "renderResults")
+        self.assertIn('panel.resultHeadingView("本机结果", heading)', results)
+        self.assertIn('panel.reconcileResultCards(resultPrefix,', results)
 
     def test_catalog_grouping_uses_actual_types(self):
         catalog = code("SearchCatalogActivity.kt")
@@ -159,7 +166,9 @@ class SearchCompactSourceTest(unittest.TestCase):
         for token in ["isMinifyEnabled = true", "isShrinkResources = true", 'create("benchmark")', "isDebuggable = false"]:
             self.assertIn(token, gradle)
         self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 16)
-        self.assertNotIn("implementation(", gradle)
+        self.assertEqual([line.strip() for line in gradle.splitlines()
+            if re.match(r"^\s*(?:implementation|api|runtimeOnly)\s*\(", line)],
+            ['implementation("com.google.zxing:core:3.5.4")'])
 
 
 if __name__ == "__main__":

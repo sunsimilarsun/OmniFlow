@@ -15,6 +15,11 @@ internal object SearchStaticShortcutQuery {
     private data class Hit(val item: NativeLocalSearch.Item, val fields: List<String>)
 
     fun search(context: Context, query: String, cancellation: CancellationSignal,
+               includeOwner: (String) -> Boolean): Snapshot =
+        search(context, query, cancellation, true, includeOwner)
+
+    fun search(context: Context, query: String, cancellation: CancellationSignal,
+               includePhonetics: Boolean,
                includeOwner: (String) -> Boolean): Snapshot {
         check(Looper.myLooper() != Looper.getMainLooper()) { "静态入口检索必须在后台执行" }
         fun checkpoint() {
@@ -28,7 +33,8 @@ internal object SearchStaticShortcutQuery {
         val readings = HashMap<String, String?>()
         fun reading(value: String): String? {
             checkpoint()
-            if (!readings.containsKey(value)) readings[value] = NativeLocalSearch.reading(value)
+            if (!includePhonetics) return null
+            if (!readings.containsKey(value)) readings[value] = NativeLocalSearch.readingForMatching(value)
             return readings[value]
         }
         val hits = refs.mapNotNull { ref ->

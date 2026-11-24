@@ -1,69 +1,95 @@
 package dev.omniflow.omniflow
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Switch
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 /** Permission changes are initiated by a visible user action, never by entering this page. */
 class SearchAccessActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
-    private val rootWorker = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "search-root-authorization").apply { isDaemon = true }
+    private val dataWorker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "search-permission-preferences").apply { isDaemon = true }
     }
     private lateinit var root: ScrollView
     private lateinit var rows: LinearLayout
-    private lateinit var glass: SearchComponentGlass
-    private var generation = 0L
+    private lateinit var glass: SearchGlassPageWindow
     private var resumed = false
-    private var checking = false
-    private var statusJob: Future<*>? = null
+    private lateinit var monitor: SearchPermissionStateMonitor
+    private lateinit var rootSession: SearchRootAuthorizationSession
+    private var dataPrefs: SearchUiPreferences? = null
+    private var dataBusy = false
+    private var dataGeneration = 0L
+    private var dataNote = ""
+    private var pendingPermission: String? = null
+    private var permissionRequestedBefore = false
+    private var pendingSettingsPermission: String? = null
+    private val permissionHistory by lazy { getSharedPreferences("search_permission_requests", MODE_PRIVATE) }
     private var state: SearchAssistantAccess.State? = null
     private var assistantPending = false
     private var assistantNote = ""
-    private var rootBusy = false
-    private var rootEpoch = 0L
-    private var rootJob: Future<*>? = null
-    private var rootMessage = "未验证。仅在你点击后请求或复验 Root，不会为手机安装 Root。"
+    private val rootBusy get() = rootSession.state.running
     private var verifyAfterManager = false
     private var managerBusy = false
     private var managerGeneration = 0L
     private var managerJob: Future<*>? = null
     private var restoreScroll: Int? = null
+    private var focusPermission: String? = null
+    private var authorizationRequest = SearchAuthorizationRequest(null)
+    private var advancedExpanded = false
     private data class RetainedAccess(val assistantPending: Boolean, val verifyAfterManager: Boolean,
-        val rootMessage: String, val scroll: Int)
+        val rootSession: SearchRootAuthorizationSession, val scroll: Int)
     private var modal: AlertDialog? = null
-    private val delayedRefresh = Runnable { if (resumed) refresh() }
+    companion object { private const val PERMISSION_REQUEST = 3241 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        focusPermission = if (savedInstanceState == null) intent.getStringExtra("focus_permission")
+            ?.takeIf { it in setOf("assistant", "root") } else null
+        authorizationRequest = SearchAuthorizationRequest(intent.getStringExtra("request_permission"), savedInstanceState != null)
+        intent.removeExtra("request_permission")
+        advancedExpanded = savedInstanceState?.getBoolean("advancedExpanded") ?: (focusPermission == "root")
         val retained = lastNonConfigurationInstance as? RetainedAccess
+        rootSession = retained?.rootSession ?: SearchRootAuthorizationSession()
+        pendingPermission = SearchPermissionPolicy.dataKey(savedInstanceState?.getString("permission"))
+        permissionRequestedBefore = savedInstanceState?.getBoolean("permission_requested_before", false) ?: false
+        pendingSettingsPermission = SearchPermissionPolicy.dataKey(savedInstanceState?.getString("settings_permission"))
         assistantPending = retained?.assistantPending ?: savedInstanceState?.getBoolean("assistantPending", false) ?: false
         // Retain consent only across a configuration change, never replay su after process death.
         verifyAfterManager = retained?.verifyAfterManager ?: false
-        rootMessage = retained?.rootMessage ?: if (savedInstanceState?.getBoolean("rootFlowPending", false) == true)
-            "上次 Root 授权流程已中断，请点击获取 / 验证 Root 权限继续；未自动重新申请。"
-            else "未验证。仅在你点击后请求或复验 Root，不会为手机安装 Root。"
+        monitor = SearchPermissionStateMonitor(this, { latest ->
+            state = latest.assistant
+            if (assistantPending) assistantPending = false
+            assistantNote = latest.error ?: SearchAssistantRecoveryPolicy.describe(latest.assistant).message
+            if (resumed) render()
+        })
         restoreScroll = retained?.scroll ?: savedInstanceState?.getInt("scroll", 0)
-        OmniNativeUi.applySystemBarContrast(window, OmniPalette.current(this).dark)
         rows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(24))
         }
-        root = ScrollView(this).apply { addView(rows); setBackgroundColor(Color.TRANSPARENT) }
+        root = ScrollView(this).apply { addView(rows); setBackgroundColor(OmniPalette.current(this@SearchAccessActivity).screen) }
         setContentView(root)
+        // API 30+ PhoneWindow needs its decor installed before obtaining the insets controller.
+        OmniNativeUi.applySystemBarContrast(window, OmniPalette.current(this).dark)
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { view, insets ->
@@ -72,79 +98,66 @@ class SearchAccessActivity : Activity() {
                 WindowInsets.CONSUMED
             }
         }
-        glass = SearchComponentGlass(this, root, {
-            (0 until rows.childCount).map(rows::getChildAt)
-        }) { }
+        glass = SearchGlassPageWindow(this) { OmniPalette.current(this) }
+        glass.attach()
         render()
     }
+    override fun onNewIntent(incoming: Intent) {
+        super.onNewIntent(incoming); setIntent(incoming)
+        focusPermission = incoming.getStringExtra("focus_permission")?.takeIf { it in setOf("assistant", "root") }
+        authorizationRequest = SearchAuthorizationRequest(incoming.getStringExtra("request_permission"))
+        incoming.removeExtra("request_permission")
+        if (focusPermission == "root") advancedExpanded = true
+        render()
+        if (resumed) consumeAuthorizationRequest()
+    }
     override fun onResume() {
-        super.onResume(); resumed = true; glass.start(); refresh()
+        super.onResume(); resumed = true; glass.refresh()
+        rootSession.attach { if (resumed) render() }
+        monitor.start(); reloadPreferences()
+        consumeAuthorizationRequest()
         if (verifyAfterManager) {
             verifyAfterManager = false
             startRootVerification() // Explicitly consented to by "打开管理器并返回复验".
         }
     }
     override fun onPause() {
-        resumed = false; generation++; statusJob?.cancel(true); checking = false
+        resumed = false; dataGeneration++; monitor.stop(); rootSession.detach()
         managerGeneration++; managerJob?.cancel(true); managerJob = null; managerBusy = false
-        ui.removeCallbacks(delayedRefresh); modal?.dismiss(); modal = null
-        glass.stop(); super.onPause()
+        modal?.dismiss(); modal = null
+        glass.detach(); super.onPause()
     }
     override fun onDestroy() {
-        generation++; rootEpoch++; statusJob?.cancel(true); rootJob?.cancel(true); managerGeneration++; managerJob?.cancel(true)
-        rootWorker.shutdownNow(); ui.removeCallbacksAndMessages(null)
+        dataGeneration++; monitor.close(); managerGeneration++; managerJob?.cancel(true)
+        if (!isChangingConfigurations) rootSession.close()
+        dataWorker.shutdown(); ui.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     @Suppress("DEPRECATION")
     override fun onRetainNonConfigurationInstance(): Any = RetainedAccess(assistantPending, verifyAfterManager,
-        if (rootBusy) "配置变化已结束本次 Root 检查，请明确点击重新验证；没有自动重试。" else rootMessage, root.scrollY)
+        rootSession, root.scrollY)
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("assistantPending", assistantPending)
         outState.putBoolean("rootFlowPending", rootBusy || verifyAfterManager)
         outState.putInt("scroll", root.scrollY)
+        outState.putBoolean("advancedExpanded", advancedExpanded)
+        pendingPermission?.let { outState.putString("permission", it); outState.putBoolean("permission_requested_before", permissionRequestedBefore) }
+        pendingSettingsPermission?.let { outState.putString("settings_permission", it) }
         // Never persist a GRANTED result: the next instance must query the current system state.
         super.onSaveInstanceState(outState)
     }
 
     private fun beginAssistantRequest() {
         // An older in-flight status read must not consume the new authorization-return marker.
-        generation++; statusJob?.cancel(true); statusJob = null; checking = false
-        ui.removeCallbacks(delayedRefresh)
+        monitor.stop()
         assistantPending = true; assistantNote = ""
     }
 
     private fun refresh() {
-        if (!resumed || checking) return
-        checking = true
-        val epoch = ++generation
-        NativeShortcutSearch.invalidate()
-        statusJob = SearchAsyncWorker.submit {
-            val result = runCatching { SearchAssistantAccess.inspect(applicationContext) }
-            ui.post {
-                if (!resumed || isFinishing || isDestroyed || epoch != generation) return@post
-                checking = false
-                result.onSuccess {
-                    state = it
-                    val returned = assistantPending
-                    if (returned || assistantNote.isNotEmpty()) {
-                        assistantPending = false
-                        assistantNote = when {
-                            it.voiceActive && it.hostGranted -> "返回核验完成，助手服务与快捷方式访问均已获得。"
-                            it.roleHeld || it.voiceActive -> "已选择助手，但快捷方式资格尚未确认；可稍后重新检查。"
-                            else -> "未检测到有效授权；可能取消了选择或系统未接受。普通搜索不受影响。"
-                        }
-                        if (returned) {
-                            ui.removeCallbacks(delayedRefresh)
-                            ui.postDelayed(delayedRefresh, 700L)
-                        }
-                    }
-                }.onFailure { state = null; assistantPending = false; assistantNote = "系统检查失败，请重新检查或进入系统设置。" }
-                render()
-            }
-        }
-        if (statusJob == null) { checking = false; assistantPending = false; assistantNote = "查询任务繁忙，请重试。"; render() }
+        if (!resumed) return
+        monitor.start(); monitor.refresh(); reloadPreferences()
     }
 
     @Deprecated("Activity result API for standalone minSdk24 app")
@@ -157,40 +170,34 @@ class SearchAccessActivity : Activity() {
         }
     }
 
-    private fun requestAssistant() {
+    private fun requestAssistant(reselect: Boolean = false) {
         if (!resumed || assistantPending) return
-        showDialog(AlertDialog.Builder(this).setTitle("获取助手权限")
-            .setMessage("将打开 Android 的默认助手选择。选择 Search 会替换原默认助手，但不会更换桌面、录音或读取屏幕。返回后核验真实资格。")
-            .setPositiveButton("打开系统授权") { _, _ ->
-                beginAssistantRequest()
-                runCatching { SearchAssistantAccess.request(this) }.onFailure {
-                    assistantPending = false
-                    assistantNote = it.message ?: "无法打开系统授权入口"
-                    render()
-                }
-            }.setNegativeButton("取消", null).create())
+        beginAssistantRequest()
+        render()
+        runCatching {
+            if (reselect) SearchAssistantAccess.reselect(this) else SearchAssistantAccess.request(this)
+        }.onFailure {
+            assistantPending = false
+            assistantNote = it.message ?: "无法打开系统授权入口"
+            monitor.start()
+            render()
+        }
+    }
+
+    private fun consumeAuthorizationRequest() {
+        // This action comes only from an explicit in-app button. Clear before any side effect.
+        when (authorizationRequest.consume()) {
+            "assistant" -> requestAssistant()
+            "root" -> { advancedExpanded = true; startRootVerification() }
+        }
     }
 
     private fun startRootVerification() {
         if (!resumed || rootBusy || isFinishing || isDestroyed) return
-        rootBusy = true
-        val epoch = ++rootEpoch
-        rootMessage = "正在请求或验证 Root；若没有弹窗，请在管理器的超级用户页面允许 Search。"
-        render()
-        rootJob = rootWorker.submit {
-            val outcome = SearchRootProbe.verify()
-            ui.post {
-                if (isFinishing || isDestroyed || epoch != rootEpoch) return@post
-                rootBusy = false; rootJob = null
-                rootMessage = "最近一次检查：" + outcome.message() + "\n该结果不代表权限永久有效。"
-                if (resumed) render()
-            }
-        }
+        rootSession.start()
     }
     private fun cancelRootVerification() {
-        rootEpoch++; rootJob?.cancel(true); rootJob = null; rootBusy = false
-        rootMessage = "本次检查已取消；需要撤销已有授权时，请在 Root 管理器中操作。"
-        render()
+        rootSession.cancel()
     }
 
     private fun openRootManager() {
@@ -224,6 +231,142 @@ class SearchAccessActivity : Activity() {
         if (job == null) { managerBusy = false; render(); notice("当前任务繁忙，请重试。") }
     }
 
+    private fun reloadPreferences() {
+        if (!resumed || dataBusy) return
+        pendingSettingsPermission?.let { key ->
+            pendingSettingsPermission = null
+            if (permissionGranted(key)) {
+                permissionHistory.edit().remove(key).apply(); updateScope(key, true); return
+            }
+            dataNote = "尚未授权；可再次打开系统权限设置。"
+        }
+        val token = ++dataGeneration
+        dataWorker.execute {
+            val result = runCatching { OmniUiPreferences.read(applicationContext) }
+            ui.post {
+                if (!resumed || isDestroyed || token != dataGeneration) return@post
+                result.onSuccess { dataPrefs = it }.onFailure { dataNote = "搜索范围读取失败，原设置未改变。" }
+                render()
+            }
+        }
+    }
+
+    private fun updateScope(key: String, enabled: Boolean) {
+        if (dataBusy || isDestroyed || isFinishing) return
+        dataBusy = true; render()
+        dataWorker.execute {
+            val result = runCatching { OmniUiPreferences.update(applicationContext) { p ->
+                p.copy(scopes = when (key) {
+                    "apps" -> p.scopes.copy(apps = enabled)
+                    "contacts" -> p.scopes.copy(contacts = enabled)
+                    "calendar" -> p.scopes.copy(calendar = enabled)
+                    else -> error("未知搜索范围")
+                })
+            } }
+            ui.post {
+                dataBusy = false
+                if (isDestroyed || isFinishing) return@post
+                result.onSuccess { dataPrefs = it; dataNote = "搜索范围已保存。" }
+                    .onFailure { dataNote = "搜索范围保存失败，请重新检查。" }
+                if (resumed) { render(); refresh() }
+            }
+        }
+    }
+
+    private fun permissionName(key: String): String = when (key) {
+        "contacts" -> Manifest.permission.READ_CONTACTS
+        "calendar" -> Manifest.permission.READ_CALENDAR
+        else -> error("未知授权类型")
+    }
+    private fun permissionGranted(key: String) = checkSelfPermission(permissionName(key)) == PackageManager.PERMISSION_GRANTED
+    private fun permissionAction(key: String) = SearchPermissionPolicy.action(permissionGranted(key),
+        permissionHistory.getBoolean(key, false), shouldShowRequestPermissionRationale(permissionName(key)))
+
+    private fun requestDataPermission(key: String) {
+        if (!resumed || dataBusy || pendingPermission != null || pendingSettingsPermission != null) return
+        when (permissionAction(key)) {
+            SearchPermissionPolicy.Action.ENABLE -> updateScope(key, true)
+            SearchPermissionPolicy.Action.REQUEST -> {
+                pendingPermission = key
+                permissionRequestedBefore = permissionHistory.getBoolean(key, false)
+                permissionHistory.edit().putBoolean(key, true).apply()
+                runCatching { requestPermissions(arrayOf(permissionName(key)), PERMISSION_REQUEST) }.onFailure {
+                    pendingPermission = null; restorePermissionRequestHistory(key)
+                    dataNote = "无法打开系统授权请求；可在系统应用信息中为 Search 授权。"; refresh()
+                }
+            }
+            SearchPermissionPolicy.Action.OPEN_SETTINGS -> {
+                pendingSettingsPermission = key
+                runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+                    .onFailure {
+                        pendingSettingsPermission = null
+                        dataNote = "系统未提供可用入口，请手动打开设置 → 应用 → Search → 权限。"; refresh()
+                    }
+            }
+        }
+    }
+    private fun restorePermissionRequestHistory(key: String) {
+        val edit = permissionHistory.edit()
+        if (permissionRequestedBefore) edit.putBoolean(key, true) else edit.remove(key)
+        edit.apply(); permissionRequestedBefore = false
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != PERMISSION_REQUEST) return
+        val key = pendingPermission ?: return; pendingPermission = null
+        if (permissions.size != 1 || grantResults.size != 1 || permissions[0] != permissionName(key) ||
+            grantResults[0] !in setOf(PackageManager.PERMISSION_GRANTED, PackageManager.PERMISSION_DENIED)) {
+            restorePermissionRequestHistory(key)
+            dataNote = "授权请求已取消或中断，可再次点击授权；搜索范围未改变。"; refresh(); return
+        }
+        permissionRequestedBefore = false
+        if (permissionGranted(key)) {
+            permissionHistory.edit().remove(key).apply(); updateScope(key, true)
+        } else {
+            dataNote = if (permissionAction(key) == SearchPermissionPolicy.Action.OPEN_SETTINGS)
+                "未授权；再次点击授权可进入系统应用权限设置。" else "未授权；其他搜索功能不受影响。"
+            refresh()
+        }
+    }
+
+    private fun dataPermissions() {
+        val prefs = dataPrefs
+        section("搜索范围", dataNote.ifEmpty { "系统权限与是否参与搜索分别设置，关闭搜索不会撤销系统权限。" }) {
+            if (prefs == null) addView(TextView(this@SearchAccessActivity).apply { text = "正在读取搜索范围…" })
+            else toggle(this, "已安装应用与快捷入口", prefs.scopes.apps) { updateScope("apps", it) }
+            for ((key, title) in listOf("contacts" to "联系人", "calendar" to "日历")) {
+                if (permissionGranted(key)) {
+                    if (permissionHistory.contains(key)) permissionHistory.edit().remove(key).apply()
+                    if (prefs != null) toggle(this, "$title · 已授权", if (key == "contacts") prefs.scopes.contacts else prefs.scopes.calendar) {
+                        if (it) requestDataPermission(key) else updateScope(key, false)
+                    }
+                } else {
+                    val blocked = permissionAction(key) == SearchPermissionPolicy.Action.OPEN_SETTINGS
+                    button(this, if (blocked) "前往系统设置授权$title" else "授权$title") { requestDataPermission(key) }
+                        .isEnabled = !dataBusy && pendingPermission == null
+                }
+            }
+        }
+    }
+
+    private fun toggle(parent: LinearLayout, title: String, value: Boolean, changed: (Boolean) -> Unit) {
+        parent.addView(Switch(this).apply {
+            text = title; isChecked = value; minHeight = dp(48); isEnabled = !dataBusy
+            setTextColor(OmniPalette.current(this@SearchAccessActivity).text)
+            setOnCheckedChangeListener { _, checked -> if (resumed && !dataBusy) changed(checked) }
+        }, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun rootStatusText(): String {
+        val status = rootSession.state
+        if (status.running) return "正在请求或验证 Root；请在管理器中处理授权，返回后自动显示本次结果。"
+        val last = status.last ?: return "未验证。点击后才请求或复验 Root；不会为手机安装 Root。"
+        val time = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(last.checkedAtMillis))
+        return if (last.outcome.status == SearchRootProbe.Status.GRANTED)
+            "最近验证通过（$time，uid=0）；可重新验证当前身份。这是最近检查记录，不代表权限永久有效。"
+        else "最近检查（$time）：${last.outcome.message()}"
+    }
+
     private fun render() {
         val scroll = restoreScroll ?: root.scrollY
         restoreScroll = null
@@ -232,37 +375,50 @@ class SearchAccessActivity : Activity() {
             button(this, "返回") { finish() }
         }
         section("普通模式 · 可用", "应用、公开搜索和手动入口不要求 Root 或默认助手。系统快捷方式、联系人和日程各有独立授权条件。")
+        dataPermissions()
         val current = state
+        val guidance = SearchAssistantRecoveryPolicy.describe(current)
         section("助手权限", buildString {
-            if (current == null) append(if (checking) "正在检查系统状态…" else "状态未确认")
+            append("选择 Search 会替换原默认助手，现有桌面保持不变。\n")
+            if (current == null) append("正在检查系统状态…")
             else {
+                append(guidance.title).append('\n')
                 append("助手角色：")
                 append(if (Build.VERSION.SDK_INT < 29) "旧系统按服务判断" else if (current.roleQueryFailed)
                     "查询失败" else if (current.roleHeld) "已选择" else "未选择")
-                append("\n交互服务：${if (current.voiceActive) "已激活" else "未激活"}")
+                append("\n系统语音服务匹配：${when {
+                    current.voiceQueryFailed -> "查询失败（状态未知）"
+                    current.voiceActive -> "已匹配"
+                    else -> "未匹配"
+                }}")
                 append("\n快捷方式资格：${hostLabel(current.hostStatus)}")
             }
             if (assistantNote.isNotEmpty()) append("\n$assistantNote")
+            if (current?.needsReselection == true) append("\n\n${guidance.reselectionSteps}")
         }) {
-            button(this, if (assistantPending) "等待系统授权返回…" else "获取助手权限") { requestAssistant() }
+            button(this, when {
+                assistantPending -> "等待系统设置返回…"
+                current?.needsReselection == true -> "重新选择 Search"
+                current?.roleHeld == true || current?.voiceActive == true -> "更改默认助手"
+                else -> "获取助手权限"
+            }) { requestAssistant(reselect = current?.needsReselection == true) }
                 .isEnabled = !assistantPending
             button(this, "系统助手设置 / 恢复原助手") {
                 beginAssistantRequest()
                 runCatching { SearchAssistantAccess.openSettings(this@SearchAccessActivity) }
-                    .onFailure { assistantPending = false; notice(it.message ?: "系统助手设置无法打开") }
+                    .onFailure { assistantPending = false; monitor.start(); notice(it.message ?: "系统助手设置无法打开") }
             }.isEnabled = !assistantPending
-            button(this, if (checking) "正在检查…" else "重新检查助手资格") { refresh() }.isEnabled = !checking
+            button(this, "刷新权限状态") { refresh() }
         }
-        section("Root 权限", rootMessage + "\n仅执行固定身份验证命令，不读取私有数据、不修改系统。部分管理器版本需先在超级用户页手动允许。Root 搜索执行后端仍未接入。") {
-            button(this, if (rootBusy) "正在请求 / 验证…" else "获取 / 验证 Root 权限") {
-                showDialog(AlertDialog.Builder(this@SearchAccessActivity).setTitle("获取 Root 权限")
-                    .setMessage("仅在已具有 Root 环境的手机上请求授权，并执行 su -c id -u 验证身份。管理器可能显示请求，也可能需要先手动允许 Search。不会安装 Root，不会自动开启其他功能。")
-                    .setPositiveButton("申请并验证") { _, _ -> startRootVerification() }
-                    .setNegativeButton("取消", null).create())
+        if (advancedExpanded) section("高级诊断 · Root", rootStatusText() + "\n当前没有 Root 搜索后端，授权不会增加可用搜索入口。") {
+            button(this, if (rootBusy) "正在请求 / 验证…" else if (rootSession.state.last != null) "重新验证 Root" else "获取 / 验证 Root 权限") {
+                startRootVerification()
             }.isEnabled = !rootBusy
             if (rootBusy) button(this, "取消本次检查") { cancelRootVerification() }
             button(this, if (managerBusy) "正在查找 Root 管理器…" else "打开 Root 管理器并返回复验") { openRootManager() }
                 .isEnabled = !rootBusy && !managerBusy
+        } else section("高级诊断", "可手动检查 Root 身份；当前不用于搜索，也不增加可发现的入口。") {
+            button(this, "查看高级诊断") { advancedExpanded = true; focusPermission = "root"; render() }
         }
         section("快捷方式", "添加到清单仍是本机引用；“固定到 Search”会单独申请系统固定。已固定的同一入口由 Android 在每次启动时核验。") {
             button(this, "查看全部快捷方式与诊断") {
@@ -270,13 +426,24 @@ class SearchAccessActivity : Activity() {
             }
         }
         section("尚未接入的增强能力", "Shizuku / ADB 执行、屏幕无障碍提取、OCR 尚未交付；本版不声明 HOME，不替换桌面。不会显示假的启用状态。")
-        root.post { if (!isFinishing && !isDestroyed) root.scrollTo(0, scroll) }
+        val focus = focusPermission
+        root.post {
+            if (!isFinishing && !isDestroyed) {
+                val target = (0 until rows.childCount).map(rows::getChildAt).firstOrNull { it.tag == focus && focus != null }
+                root.scrollTo(0, target?.top ?: scroll)
+                if (target != null) {
+                    target.announceForAccessibility(if (focus == "root") "Root 权限，点击按钮后申请或打开管理器" else "助手权限，点击按钮后进入系统选择")
+                    focusPermission = null
+                }
+            }
+        }
     }
     private fun showDialog(dialog: AlertDialog) { modal?.dismiss(); modal = dialog; dialog.show() }
     private fun section(title: String, detail: String, actions: (LinearLayout.() -> Unit)? = null) {
         val p = OmniPalette.current(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = when (title) { "助手权限" -> "assistant"; "高级诊断 · Root" -> "root"; else -> null }
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = OmniNativeUi.glassBackground(this@SearchAccessActivity, p, 18, false)
             addView(TextView(this@SearchAccessActivity).apply { text = title; textSize = 17f; setTextColor(p.text) })
@@ -289,7 +456,7 @@ class SearchAccessActivity : Activity() {
         rows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
     }
     private fun button(parent: LinearLayout, label: String, action: () -> Unit): Button = Button(this).apply {
-        text = label; textSize = 13f; minHeight = dp(48)
+        text = label; contentDescription = "$label，权限操作"; textSize = 13f; minHeight = dp(48)
         OmniNativeUi.styleGlassButton(this@SearchAccessActivity, this, OmniPalette.current(this@SearchAccessActivity))
         setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { action() }
         parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })

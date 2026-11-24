@@ -28,19 +28,24 @@ class FrostedSearchWindowTest(unittest.TestCase):
             activity.get(ANDROID + "name"): activity
             for activity in app.findall("activity")
         }
-        self.assertEqual(len(activities), 6)
+        self.assertEqual({name.rsplit(".", 1)[-1] for name in activities}, {
+            "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
+            "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
+            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",
+            "SearchQuickActionsActivity", "SearchAdvancedActionsActivity", "SearchQrActivity", "SearchTextSelectionActivity"})
         launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
         self.assertEqual(launcher.get(ANDROID + "theme"),
                          "@style/SearchTransparentWindow")
         self.assertEqual(launcher.get(ANDROID + "exported"), "true")
-        for page in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
+        for page in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity", "SearchAppearanceEditorActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "theme"),
                              "@style/Theme.OmniFlowSearch.SafePage")
             self.assertEqual(activity.get(ANDROID + "exported"), "false")
         # Access diagnostics has no text input; resize is a contract of search/edit pages.
         for page in ("SearchMainActivity", "SearchSettingsActivity",
-                     "SearchCatalogActivity", "SearchShortcutsActivity", "SearchProductActivity"):
+                     "SearchCatalogActivity", "SearchShortcutsActivity", "SearchProductActivity", "SearchAppearanceEditorActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "windowSoftInputMode"),
                              "adjustResize")
@@ -128,7 +133,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
         self.assertIn("SourcePolicy", self.read("SearchSourcePolicy.kt"))
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
 
 
 if __name__ == "__main__":

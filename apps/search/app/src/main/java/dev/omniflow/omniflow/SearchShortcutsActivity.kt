@@ -4,9 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
-import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -39,7 +40,7 @@ class SearchShortcutsActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var previous: Button
     private lateinit var next: Button
-    private lateinit var glass: SearchComponentGlass
+    private lateinit var glass: SearchGlassPageWindow
     private var data: SearchShortcutDirectory.Data? = null
     private var page = 0
     private var generation = 0L
@@ -49,6 +50,10 @@ class SearchShortcutsActivity : Activity() {
     private var resumed = false
     private var callbackRegistered = false
     private var callbackProblem = false
+    private val permissionMonitor by lazy { SearchPermissionStateMonitor(this, ::permissionStateChanged) }
+    private var observedAccess: SearchAssistantAccess.State? = null
+    private var permissionObservation = 0L
+    private var loadPermissionObservation = 0L
     private val changeRefresh = Runnable { if (resumed) reload() }
     private val packageCallback = object : LauncherApps.Callback() {
         private fun changed(user: UserHandle) {
@@ -72,7 +77,7 @@ class SearchShortcutsActivity : Activity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(palette.screen)
         }
         header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,6 +104,18 @@ class SearchShortcutsActivity : Activity() {
                 .putExtra("catalog_category", 3))
         } }, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(Button(this).apply { text = "刷新"; setOnClickListener { reload() } }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(Button(this).apply { text = "复制诊断"; setOnClickListener {
+            data?.let { loaded ->
+                val report = "Search 系统快捷方式诊断\nAndroid API ${Build.VERSION.SDK_INT}\n" +
+                    "助手角色：${loaded.access.roleHeld}；角色查询失败：${loaded.access.roleQueryFailed}\n" +
+                    "系统语音服务匹配：${if (loaded.access.voiceQueryFailed) "unknown" else loaded.access.voiceActive.toString()}；实际资格：${loaded.access.hostStatus}\n" +
+                    SearchShortcutDiagnostics.systemDetails(loaded.system) +
+                    "\n范围：当前用户资料的系统快照；不包含未保存的静态声明或导入候选"
+                (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(
+                    ClipData.newPlainText("系统快捷方式诊断", report))
+                Toast.makeText(this@SearchShortcutsActivity, "已复制系统读取诊断", Toast.LENGTH_SHORT).show()
+            }
+        } }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(controls)
         status = TextView(this).apply { textSize = 12f; setTextColor(palette.secondary) }
         header.addView(status)
@@ -125,9 +142,8 @@ class SearchShortcutsActivity : Activity() {
                 WindowInsets.CONSUMED
             }
         }
-        glass = SearchComponentGlass(this, root, {
-            listOf<View>(header, pager) + (0 until rows.childCount).map(rows::getChildAt)
-        }) { }
+        glass = SearchGlassPageWindow(this) { OmniPalette.current(this) }
+        glass.attach()
         page = savedInstanceState?.getInt("page") ?: 0
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -140,26 +156,32 @@ class SearchShortcutsActivity : Activity() {
         super.onSaveInstanceState(outState)
     }
     override fun onResume() {
-        super.onResume(); resumed = true; opening = false; glass.start()
+        super.onResume(); resumed = true; opening = false; glass.refresh()
         try {
             (getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps)?.let {
                 it.registerCallback(packageCallback, ui); callbackRegistered = true
             }
         } catch (_: RuntimeException) { callbackProblem = true }
         reload()
+        permissionMonitor.start()
     }
     override fun onPause() {
         resumed = false; generation++; signal?.cancel(); pending?.cancel(true)
+        permissionMonitor.stop(); observedAccess = null
         ui.removeCallbacks(changeRefresh)
         if (callbackRegistered) {
             runCatching { (getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps)?.unregisterCallback(packageCallback) }
             callbackRegistered = false
         }
-        glass.stop(); super.onPause()
+        glass.detach(); super.onPause()
     }
-    override fun onDestroy() { worker.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() {
+        permissionMonitor.close(); worker.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy()
+    }
     private fun reload() {
         if (!resumed) return
+        ui.removeCallbacks(changeRefresh)
+        loadPermissionObservation = permissionObservation
         opening = false
         signal?.cancel(); pending?.cancel(true)
         val current = ++generation
@@ -171,11 +193,58 @@ class SearchShortcutsActivity : Activity() {
             val result = runCatching { SearchShortcutDirectory.load(applicationContext, cancellation) }
             ui.post {
                 if (!resumed || isFinishing || isDestroyed || generation != current) return@post
-                result.onSuccess { data = it; render() }.onFailure {
+                result.onSuccess {
+                    data = it
+                    reconcileInitialPermissionRead()
+                    render()
+                }.onFailure {
                     status.text = "目录读取失败；原始数据未修改。可重试或打开权限模式检查。"
                 }
             }
         }
+    }
+
+    private fun permissionStateChanged(latest: SearchPermissionStateMonitor.Snapshot) {
+        if (!resumed) return
+        val previous = observedAccess
+        if (previous == latest.assistant) return // Contacts/calendar do not change this directory.
+        observedAccess = latest.assistant
+        permissionObservation++
+        if (previous != null && (previous.hostStatus != latest.assistant.hostStatus ||
+                previous.voiceActive != latest.assistant.voiceActive ||
+                previous.voiceQueryFailed != latest.assistant.voiceQueryFailed)) {
+            queuePermissionRefresh()
+        } else if (previous == null) reconcileInitialPermissionRead()
+        // Role-only changes affect the diagnostic label, not the shortcut query itself.
+        data = data?.copy(access = latest.assistant)
+        if (data != null) render()
+    }
+
+    private fun reconcileInitialPermissionRead() {
+        if (permissionObservation <= loadPermissionObservation) return
+        val observed = observedAccess ?: return
+        val loaded = data ?: return
+        val actualHost = when (observed.hostStatus) {
+            "available" -> "granted"
+            "host_permission_required" -> "denied"
+            else -> null
+        }
+        val loadedHost = loaded.system.diagnostics.hostPermission.takeIf { it in setOf("granted", "denied") }
+        val voice = loaded.system.diagnostics.activeAssistant
+        if ((actualHost != null && loadedHost != null && actualHost != loadedHost) ||
+            (!observed.voiceQueryFailed && voice != null && voice != observed.voiceActive)) queuePermissionRefresh()
+    }
+
+    private fun queuePermissionRefresh() {
+        if (!resumed) return
+        loadPermissionObservation = permissionObservation
+        // Revoke old rows immediately; coalesce observer, service-ready and shortcut callbacks.
+        data = null; rows.removeAllViews(); previous.isEnabled = false; next.isEnabled = false
+        opening = false
+        signal?.cancel(); pending?.cancel(true); generation++
+        status.text = "读取资格已变化，正在更新快捷方式…"
+        ui.removeCallbacks(changeRefresh)
+        ui.postDelayed(changeRefresh, 100L)
     }
     private fun render() {
         if (!::rows.isInitialized) return
@@ -184,19 +253,22 @@ class SearchShortcutsActivity : Activity() {
         val window = SearchAccessPolicy.page(filtered, page)
         page = window.page
         status.text = buildString {
-            append("系统状态：${loaded.system.status}；资格：${loaded.access.hostStatus}\n")
-            append("系统返回 ${loaded.system.returnedCount}，有效去重 ${loaded.system.usableCount}，载入 ${loaded.system.entries.size}\n")
+            append(SearchShortcutDiagnostics.systemSummary(loaded.system)).append('\n')
+            append("系统状态：${loaded.system.status}；读取资格：${loaded.system.diagnostics.hostPermission}\n")
+            append("助手角色：${if (loaded.access.roleQueryFailed) "查询失败" else if (loaded.access.roleHeld) "已选择" else "未选择"}；")
+            append("系统语音服务匹配：${loaded.system.diagnostics.activeAssistant?.let { if (it) "是" else "否" } ?: "未知"}\n")
+            append(SearchShortcutDiagnostics.systemResponse(loaded.system)).append('\n')
             append("系统快捷方式清单 ${loaded.systemBookmarks?.size ?: "读取失败"}，")
             append("静态声明保存 ${loaded.staticCount}，应用选择器保存 ${loaded.pickedCount}，手动/目录入口 ${loaded.configuredCount}；")
             append("创建器 ${loaded.creatorCount?.toString() ?: "未知"}（不是快捷方式总数）\n")
             append("匹配 ${window.total}，显示 ${window.from}–${window.to}；第 ${window.page + 1}/${window.pages} 页\n")
-            append("首页每类仅预览 8 条；此目录 40 条/页。仅查询当前用户资料。")
+            append("此目录 40 条/页；仅当前资料的系统快照与已保存入口。未保存的静态声明与导入候选请在应用快捷入口中查看。")
             if (loaded.system.truncated) append("\n系统有效项超过 ${SearchAccessPolicy.MAX_SNAPSHOT}，本次目录仍有截断；不是全量扫描。")
             loaded.system.fallbackReason?.let { append("\n$it") }
             loaded.warnings.forEach { append("\n$it") }
             if (callbackProblem) append("\n系统变更监听不可用，请手动刷新。")
             if (loaded.system.status == "host_permission_required")
-                append("\n系统快捷方式未读取；可先设置默认助手。其他保存入口仍可用。")
+                append("\n已选择助手不等于系统已授予读取资格；可在权限模式核对服务与资格。其他保存入口仍可用。")
         }
         rows.removeAllViews()
         val palette = OmniPalette.current(this)

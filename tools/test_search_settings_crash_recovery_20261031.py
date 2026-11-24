@@ -25,9 +25,12 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         pages = {entry.get(ANDROID + "name"): entry for entry in
                  root.findall("./application/activity")}
-        self.assertIn('SearchProductActivity.open(this, "sources")', main)
+        self.assertIn('SearchSettingsNavigation.product(this, "sources")', main)
         product = self.source("SearchProductActivity.kt")
-        self.assertIn("Intent(context, SearchProductActivity::class.java)", product)
+        self.assertIn("SearchSettingsNavigation.product(context, page)", product)
+        navigation = self.source("SearchSettingsNavigation.kt")
+        self.assertIn("Intent(context, SearchProductActivity::class.java)", navigation)
+        self.assertIn('if (page == "permissions") { access(context); return }', navigation)
         self.assertIn("Intent(this, SearchSettingsActivity::class.java)", product)
         self.assertEqual(pages["dev.omniflow.omniflow.SearchProductActivity"].get(
             ANDROID + "exported"), "false")
@@ -82,11 +85,11 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         main = self.source("SearchMainActivity.kt")
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {x.get(ANDROID + "name") for x in tree.findall("uses-permission")}
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
-                                       "android.permission.READ_CALENDAR"})
+                                       "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
 
     def test_version_is_upgradeable(self):
         gradle = (APP / "build.gradle.kts").read_text(encoding="utf-8")

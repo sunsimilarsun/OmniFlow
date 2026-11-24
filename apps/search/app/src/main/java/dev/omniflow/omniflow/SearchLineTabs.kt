@@ -14,7 +14,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Reused labels plus one painted underline. No glass windows or page View trees. */
+/** Compact labels and a painted underline. Main Search may opt into separate glass surfaces. */
 internal class SearchLineTabs(context: Context, private val choices: List<Pair<String, String>>,
                               private val onSelect: (String) -> Unit) : HorizontalScrollView(context) {
     private val strip = Strip(context)
@@ -22,6 +22,8 @@ internal class SearchLineTabs(context: Context, private val choices: List<Pair<S
     private var selected = choices.firstOrNull()?.first.orEmpty()
     private var style = SearchProductStyle(context, OmniPalette.current(context).dark, SearchDisplayOptions.peek())
     private var reduceMotion = true
+    private var separateGlass = false
+    private var blurred = false
     private var animator: ValueAnimator? = null
     private val reveal = Runnable { moveIndicator(false); revealSelected() }
     init {
@@ -45,6 +47,19 @@ internal class SearchLineTabs(context: Context, private val choices: List<Pair<S
         }
         updateLabels()
     }
+    fun setSeparateGlass(enabled: Boolean) {
+        if (separateGlass == enabled) return
+        separateGlass = enabled
+        labels.forEachIndexed { index, label ->
+            label.layoutParams = LinearLayout.LayoutParams(-2, -1).apply {
+                marginEnd = if (enabled && index < labels.lastIndex) dp(6) else 0
+            }
+        }
+        updateLabels()
+    }
+    fun setBlurred(value: Boolean) { if (blurred != value) { blurred = value; updateLabels() } }
+    fun glassSurfaces(): List<View> = if (separateGlass) labels.toList() else emptyList()
+    fun iconLabels(): List<Pair<String, TextView>> = choices.mapIndexed { i, value -> value.first to labels[i] }
     fun applyStyle(value: SearchProductStyle, reduced: Boolean) {
         style = value; reduceMotion = reduced
         strip.pen.color = style.accent
@@ -60,6 +75,7 @@ internal class SearchLineTabs(context: Context, private val choices: List<Pair<S
     private fun updateLabels() {
         choices.forEachIndexed { i, choice ->
             labels[i].apply {
+                background = if (separateGlass) style.glass(12, blurred) else null
                 isSelected = choice.first == selected
                 setTextColor(if (isSelected) style.ink else style.sub)
                 textSize = style.sp(12f)

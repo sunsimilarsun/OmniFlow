@@ -20,7 +20,7 @@ class SearchCoreCompletionSourceTest(unittest.TestCase):
 
     def test_no_added_dangerous_permissions(self):
         root = ET.parse(ROOT / 'apps/search/app/src/main/AndroidManifest.xml').getroot()
-        self.assertEqual({'android.permission.READ_CONTACTS','android.permission.READ_CALENDAR'},
+        self.assertEqual({'android.permission.READ_CONTACTS','android.permission.READ_CALENDAR', 'android.permission.CAMERA'},
                          {x.get(ANDROID+'name') for x in root.findall('uses-permission')})
         self.assertEqual('false', root.find('application').get(ANDROID+'allowBackup'))
         self.assertNotIn('android.intent.category.HOME', ET.tostring(root, encoding='unicode'))
@@ -47,7 +47,8 @@ class SearchCoreCompletionSourceTest(unittest.TestCase):
         self.assertIn('获取助手权限',value)
         self.assertIn('获取 / 验证 Root 权限',value)
         self.assertIn('verifyAfterManager',value)
-        self.assertIn('Root 搜索执行后端仍未接入',value)
+        self.assertIn('当前没有 Root 搜索后端',value)
+        self.assertIn('高级诊断 · Root',value)
 
     def test_no_automatic_root_on_every_resume(self):
         value=text('SearchAccessActivity.kt')
@@ -146,12 +147,14 @@ class SearchCoreCompletionSourceTest(unittest.TestCase):
             self.assertIn(item,value)
         self.assertNotIn('ACTION_CALL',value)
 
-    def test_no_new_runtime_dependency(self):
+    def test_only_reviewed_offline_qr_runtime_dependency(self):
         value=(ROOT/'apps/search/app/build.gradle.kts').read_text(encoding='utf-8')
         self.assertGreaterEqual(int(re.search(r'versionCode\s*=\s*(\d+)',value).group(1)), 20)
         self.assertRegex(value, r'versionName\s*=\s*"0\.26\.[0-9]+-dev"')
         self.assertIn('isMinifyEnabled = true',value)
-        self.assertNotRegex(value,re.compile(r'^\s*(?:implementation|api|runtimeOnly)\(', re.MULTILINE))
+        self.assertEqual([line.strip() for line in value.splitlines()
+            if re.match(r"^\s*(?:implementation|api|runtimeOnly)\s*\(", line)],
+            ['implementation("com.google.zxing:core:3.5.4")'])
 
 if __name__ == '__main__':
     unittest.main()

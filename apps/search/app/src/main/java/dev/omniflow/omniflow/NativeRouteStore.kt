@@ -29,10 +29,14 @@ object NativeRouteStore {
         val entryType: String = "",
         val intentAction: String = "",
         val queryKey: String = "query",
-        val showInDock: Boolean = true
+        val showInDock: Boolean = true,
+        val advancedIntent: SearchAdvancedIntentSpec? = null,
+        val shellLaunch: SearchShellLaunchSpec? = null
     ) {
         val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
-        val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate
+        val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate ||
+            actionType == "intent" && advancedIntent?.let(SearchAdvancedIntentPolicy::needsQuery) == true
+        val advancedAction: Boolean get() = actionType in setOf("intent", "shell")
         val browsableShortcut: Boolean get() = actionType == "deepLink" && entryType == "browsable"
         val dockVisible: Boolean get() = SearchSourcePolicy.showInDock(
             actionType, entryType, enabled, showInDock)
@@ -40,8 +44,10 @@ object NativeRouteStore {
 
     data class Resolved(val rule: Rule, val url: String, val query: String = "")
 
-    @Volatile private var snapshot: List<Rule>? = null
-    fun peekCached(): List<Rule>? = snapshot
+    private val decoded = SearchDecodedStoreCache<Rule>()
+    private data class Published(val source: SearchDecodedStoreCache.Snapshot<Rule>, val enabled: List<Rule>)
+    @Volatile private var snapshot: Published? = null
+    fun peekCached(): List<Rule>? = snapshot?.takeIf { decoded.isCurrent(it.source) }?.source?.values
 
     fun defaults() = listOf(
         Rule("google", "Google", "g", "https://www.google.com/search?q={query}",
@@ -56,10 +62,18 @@ object NativeRouteStore {
 
     /** Use on a worker when loading the search UI; does not erase invalid saved data. */
     @Synchronized fun loadAll(context: Context): List<Rule> {
-        val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
-        if (raw == null) return defaults().also { snapshot = it }
-        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
-        return decode(raw).also { snapshot = it }
+        return readSnapshot(context).source.values
+    }
+
+    private fun readSnapshot(context: Context): Published = try {
+        val source = decoded.read(context, FILE, KEY, WRITE_NONCE) { raw ->
+            if (raw == null) defaults() else decode(raw)
+        }
+        snapshot?.takeIf { it.source === source } ?: Published(source,
+            java.util.Collections.unmodifiableList(source.values.filter { it.enabled })).also { snapshot = it }
+    } catch (error: Exception) {
+        snapshot = null
+        throw error
     }
 
     /** Validate user-imported JSON without mutating current saved rules. */
@@ -68,14 +82,14 @@ object NativeRouteStore {
         val root = JSONObject(raw)
         require(root.keys().asSequence().toSet() == setOf("schemaVersion", "rules") &&
             root.opt("schemaVersion") is Int &&
-            root.optInt("schemaVersion", -1) in 1..2) { "规则文件格式或版本无效" }
+            root.optInt("schemaVersion", -1) in 1..3) { "规则文件格式或版本无效" }
         val rows = root.getJSONArray("rules")
         require(rows.length() in 1..200) { "规则数量必须为 1–200" }
         val rules = (0 until rows.length()).map { n ->
             val json = rows.getJSONObject(n)
             val allowed = setOf("id", "name", "alias", "urlTemplate", "mode",
                 "actionType", "packageName", "targetClass", "enabled", "iconKey",
-                "entryType", "intentAction", "queryKey", "showInDock")
+                "entryType", "intentAction", "queryKey", "showInDock", "advancedIntent", "shellLaunch")
             require(json.keys().asSequence().all { it in allowed }) { "含有未知规则字段" }
             // Reject incorrect types rather than letting optBoolean/optString
             // silently turn corrupt exported data into different user choices.
@@ -107,7 +121,15 @@ object NativeRouteStore {
                 entryType = json.optString("entryType", ""),
                 intentAction = json.optString("intentAction", ""),
                 queryKey = json.optString("queryKey", "query"),
-                showInDock = json.optBoolean("showInDock", true)
+                showInDock = json.optBoolean("showInDock", true),
+                advancedIntent = if (!json.has("advancedIntent") || json.isNull("advancedIntent")) null else {
+                    require(root.getInt("schemaVersion") == 3) { "高级Intent需要schemaVersion3" }
+                    SearchAdvancedIntentPolicy.decode(json.getJSONObject("advancedIntent"))
+                },
+                shellLaunch = if (!json.has("shellLaunch") || json.isNull("shellLaunch")) null else {
+                    require(root.getInt("schemaVersion") == 3) { "Shell入口需要schemaVersion3" }
+                    SearchShellLaunchPolicy.decode(json.getJSONObject("shellLaunch"))
+                }
             ))
         }
         validateAll(rules)
@@ -116,7 +138,7 @@ object NativeRouteStore {
 
     /** Read old Search rules without changing the saved file or discarding a row. */
     internal fun upgradeLegacyRule(rule: Rule): Rule {
-        if (rule.needsShortcutInput && rule.entryType.isEmpty()) return rule.copy(entryType = "browsable")
+        if (rule.actionType == "deepLink" && rule.needsShortcutInput && rule.entryType.isEmpty()) return rule.copy(entryType = "browsable")
         if (rule.actionType != "appSearch") return rule
         require(rule.entryType.isBlank() && rule.intentAction.isBlank() &&
             rule.queryKey == "query" && rule.urlTemplate.isBlank() &&
@@ -127,7 +149,8 @@ object NativeRouteStore {
             intentAction = "android.intent.action.SEARCH")
     }
 
-    fun loadCached(context: Context): List<Rule> = loadAll(context).filter { it.enabled }
+    /** Query view shares decoding, but still reads current raw/nonce on every call. */
+    @Synchronized fun loadCached(context: Context): List<Rule> = readSnapshot(context).enabled
 
     @Synchronized fun save(context: Context, rules: List<Rule>) {
         validateAll(rules)
@@ -138,7 +161,7 @@ object NativeRouteStore {
             // earlier ambiguous commit result or app-process interruption.
             .putString(KEY, raw).putString(WRITE_NONCE, UUID.randomUUID().toString())
             .commit()) { "保存规则结果未确认；请重新读取并核对" }
-        snapshot = rules.toList()
+        readSnapshot(context)
     }
 
 
@@ -177,7 +200,7 @@ object NativeRouteStore {
             .putString(KEY, replacement)
             .putString(WRITE_NONCE, UUID.randomUUID().toString())
             .commit()) { "恢复结果未确认，原始规则和备份请重新核对" }
-        snapshot = fresh
+        readSnapshot(context)
     }
 
     /** A user-requested copy, never an automatic clipboard disclosure. */
@@ -202,9 +225,12 @@ object NativeRouteStore {
                 .put("targetClass", r.targetClass ?: JSONObject.NULL)
                 .put("enabled", r.enabled).put("iconKey", r.iconKey)
                 .put("entryType", r.entryType).put("intentAction", r.intentAction)
-                .put("queryKey", r.queryKey).put("showInDock", r.showInDock))
+                .put("queryKey", r.queryKey).put("showInDock", r.showInDock).apply {
+                    r.advancedIntent?.let { put("advancedIntent", SearchAdvancedIntentPolicy.encode(it)) }
+                    r.shellLaunch?.let { put("shellLaunch", SearchShellLaunchPolicy.encode(it)) }
+                })
         }
-        val raw = JSONObject().put("schemaVersion", 2).put("rules", rows).toString()
+        val raw = JSONObject().put("schemaVersion", if (rules.any { it.advancedAction }) 3 else 2).put("rules", rows).toString()
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         return raw
     }
@@ -285,8 +311,32 @@ object NativeRouteStore {
         val ids = HashSet<String>()
         val aliases = HashSet<String>()
         for (r in rules) {
-            if (r.actionType == "app_search") validateAppSearch(r)
+            if (r.advancedAction) {
+                RouterOpenRule.validateIdentity(r.id, r.name, r.alias, r.iconKey)
+                require(r.urlTemplate.isEmpty() && r.entryType.isEmpty() && r.intentAction.isEmpty() && r.queryKey == "query") {
+                    "高级动作不能混入旧路由执行字段"
+                }
+                val owner = when (r.actionType) {
+                    "intent" -> {
+                        require(r.shellLaunch == null) { "Intent不能含Shell" }
+                        val spec = requireNotNull(r.advancedIntent) { "缺少高级Intent配置" }
+                        SearchAdvancedIntentPolicy.validate(spec)
+                        val cls = spec.component?.let(android.content.ComponentName::unflattenFromString)?.className
+                        require(r.targetClass == cls) { "规则与Intent组件不一致" }
+                        SearchAdvancedIntentPolicy.owner(spec)
+                    }
+                    else -> {
+                        require(r.advancedIntent == null && r.targetClass == null) { "Shell不能含Intent或外部组件字段" }
+                        SearchShellLaunchPolicy.owner(requireNotNull(r.shellLaunch) { "缺少Shell配置" })
+                    }
+                }
+                require(r.packageName == owner && r.mode == if (owner == null) "system" else "specifiedApp") { "高级动作目标与规则身份不一致" }
+            } else if (r.actionType == "app_search") {
+                require(r.advancedIntent == null && r.shellLaunch == null) { "旧规则不能携带高级动作" }
+                validateAppSearch(r)
+            }
             else {
+                require(r.advancedIntent == null && r.shellLaunch == null) { "旧编辑不能丢弃或混入高级动作" }
                 require((r.entryType.isBlank() || r.actionType == "deepLink" && r.entryType == "browsable") &&
                     r.intentAction.isBlank() &&
                     r.queryKey == "query") { "旧规则不能包含应用内搜索参数" }
@@ -355,6 +405,11 @@ object NativeRouteStore {
         }
         require(rule.enabled) { "此搜索来源已停用" }
         if (rule.actionType == "activity") return Resolved(rule, "")
+        if (rule.advancedAction) {
+            validateAll(listOf(rule))
+            if (rule.needsShortcutInput) require(query.isNotBlank()) { "此高级入口需要本次关键词" }
+            return Resolved(rule, "", query)
+        }
         if (rule.actionType == "deepLink") {
             validateAll(listOf(rule))
             if (!rule.needsShortcutInput) return Resolved(rule, rule.urlTemplate)
@@ -381,11 +436,10 @@ object NativeRouteStore {
             return Resolved(rule, url, query)
         }
         require(query.isNotBlank()) { "搜索关键词不能为空" }
-        val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
-            else query
-        val isWebAddress = direct.startsWith("https://", ignoreCase = true) ||
-            direct.startsWith("http://", ignoreCase = true)
-        val url = if (isWebAddress) direct else rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
+        // A paragraph beginning with a URL is still a search query. Only a complete
+        // address uses direct navigation; extracted cards dispatch their own exact URL.
+        val url = SearchTextUrls.wholeWebAddress(query)
+            ?: rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
         val target = URI.create(url)
         require(target.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
             !target.host.isNullOrBlank() && target.userInfo == null) { "URL 目标无效" }

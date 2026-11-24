@@ -11,7 +11,8 @@ internal object SearchAtomicFile {
     private const val MAX_BYTES = 512 * 1024
     private fun file(context: Context, name: String): AtomicFile {
         check(Looper.myLooper() != Looper.getMainLooper()) { "请在后台读写个人搜索设置" }
-        require(name == "search_history_v1.json" || name == "search_app_choices_v1.json")
+        require(name == "search_history_v1.json" || name == "search_app_choices_v1.json" ||
+            name == "search_button_icons_v1.json" || name == "search_quick_actions_v1.json")
         return AtomicFile(File(context.filesDir, name))
     }
     fun read(context: Context, name: String): String? {

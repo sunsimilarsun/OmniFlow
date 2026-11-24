@@ -30,7 +30,7 @@ class SearchBackupActivity : Activity() {
     private var picker = 0
     private var queuedRead: Uri? = null
     private var queuedWrite: Uri? = null
-    private var message = "备份范围：来源规则、应用偏好、可选历史、系统快捷方式引用。尚不包含外观、静态/创建器入口。文件是明文；不导出系统权限和固定回执。"
+    private var message = "完整备份包含来源规则、应用偏好、主题/默认来源/搜索范围、显示设置、图片与文字图标、静态/创建器/系统入口引用，以及可选历史。文件为明文，可能含个人参数；不导出权限、URI授权和固定回执。最大48MiB，图片总量32MiB。"
     private var modal: AlertDialog? = null
     private data class Retained(val data: SearchBackupStore.Bundle?, val output: String?, val picker: Int,
         val queuedRead: Uri?, val queuedWrite: Uri?)
@@ -105,7 +105,7 @@ class SearchBackupActivity : Activity() {
         rows.addView(button("选择分区并导出备份") { chooseExport() })
         rows.addView(button("选择备份或旧版规则 JSON") { openPicker(READ) })
         val incoming = bundle ?: return
-        rows.addView(label("已读取 ${incoming.sections.size} 个分区。每次只确认一个分区；其他分区不会自动写入。", 13f))
+        rows.addView(label("已读取 ${incoming.sections.size} 个分区及 ${incoming.assets.size} 张图片。请逐分区预览并确认：先恢复来源规则，再恢复外观；每次只写入选中分区及其图片，其他分区不会自动恢复。", 13f))
         incoming.sections.keys.forEach { section ->
             rows.addView(label(SearchBackupStore.titles.getValue(section), 16f))
             rows.addView(button("预览：新增，冲突保留本机") { makePreview(section, SearchImportPolicy.Mode.KEEP_CURRENT) })
@@ -209,7 +209,9 @@ class SearchBackupActivity : Activity() {
     private fun importFile(uri: Uri) {
         bundle = null; preview = null
         read({
-            contentResolver.openInputStream(uri)?.use { SearchBackupStore.decode(SearchImportPolicy.readUtf8(it)) }
+            contentResolver.openInputStream(uri)?.use {
+                SearchBackupStore.decode(SearchImportPolicy.readUtf8(it, SearchImportPolicy.MAX_BACKUP_BYTES))
+            }
                 ?: error("无法读取所选文件")
         }) { bundle = it; message = "文件已校验，只生成内存预览；未导入任何数据。" }
     }

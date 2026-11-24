@@ -27,7 +27,7 @@ class SearchAccessSourceTest(unittest.TestCase):
     def test_no_new_runtime_or_global_permissions(self):
         root = ET.parse(APP / "AndroidManifest.xml").getroot()
         self.assertEqual({x.get(NS + "name") for x in root.findall("uses-permission")},
-            {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR"})
+            {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
         categories = {x.get(NS + "name") for x in root.findall(".//category")}
         self.assertNotIn("android.intent.category.HOME", categories)
 
@@ -42,15 +42,18 @@ class SearchAccessSourceTest(unittest.TestCase):
 
     def test_user_entrypoints_remain_bounded(self):
         activities = ET.parse(APP / "AndroidManifest.xml").findall("application/activity")
-        self.assertEqual(len(activities), 6)
+        private = {x.get(NS + "name").split(".")[-1] for x in activities if x.get(NS + "exported") == "false"}
+        self.assertTrue({"SearchSettingsHubActivity", "SearchIconSettingsActivity", "SearchPersonalActivity", "SearchBackupActivity"} <= private)
         self.assertEqual([x.get(NS + "name") for x in activities if x.get(NS + "exported") == "true"],
             ["dev.omniflow.omniflow.SearchMainActivity"])
 
     def test_main_transparent_host_theme(self):
         activities = ET.parse(APP / "AndroidManifest.xml").findall("application/activity")
         for a in activities:
-            if a.get(NS + "name").split(".")[-1] in ("SearchMainActivity", "SearchAccessActivity", "SearchShortcutsActivity"):
+            if a.get(NS + "name").split(".")[-1] == "SearchMainActivity":
                 self.assertEqual(a.get(NS + "theme"), "@style/SearchTransparentWindow")
+            elif a.get(NS + "name").split(".")[-1] in ("SearchAccessActivity", "SearchShortcutsActivity"):
+                self.assertEqual(a.get(NS + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         styles = ET.parse(APP / "res/values/search_transparent_styles.xml")
         host = styles.find("style[@name='SearchTransparentWindow']")
         attrs = {x.get("name"): x.text for x in host.findall("item")}
@@ -122,7 +125,8 @@ class SearchAccessSourceTest(unittest.TestCase):
         ui = self.read("SearchShortcutsActivity.kt")
         self.assertIn("OmniUiPreferences.read(applicationContext).scopes.apps", ui)
         self.assertIn("NativeStaticShortcutStore.openAsync", ui)
-        self.assertIn("NativeLocalSearch.openAsync", self.read("NativeStaticShortcutStore.kt"))
+        self.assertIn("NativeLocalSearch.openInSession(activity, item, isCurrentSession, completed)",
+                      self.read("NativeStaticShortcutStore.kt"))
 
     def test_directory_changes_and_cancellation(self):
         code = self.read("SearchShortcutsActivity.kt")
@@ -132,16 +136,27 @@ class SearchAccessSourceTest(unittest.TestCase):
     def test_root_only_explicit_fixed_diagnostic(self):
         code = self.read("SearchRootProbe.kt")
         self.assertIn('ProcessBuilder("su", "-c", "id -u")', code)
-        self.assertIn("12_000L", code)
-        self.assertIn("child.destroy()", code)
+        self.assertIn("timeoutMillis: Long = 30_000L", code)
+        self.assertIn("timeoutMillis in 1..60_000L", code)
+        self.assertIn("Status.TIMEOUT", code)
+        self.assertIn("Status.CANCELLED", code)
+        self.assertIn("it.destroy()", code)
         main = self.read("SearchMainActivity.kt")
         self.assertNotIn("SearchRootProbe.run", main)
-        self.assertIn('.setPositiveButton("检查")', self.read("SearchAccessActivity.kt"))
+        access = self.read("SearchAccessActivity.kt")
+        self.assertIn('else "获取 / 验证 Root 权限") {', access)
+        self.assertIn('private fun startRootVerification()', access)
+        self.assertIn('when (authorizationRequest.consume())', access)
+        policy = self.read("SearchPermissionPolicy.kt")
+        self.assertIn('if (restored) null', policy)
+        self.assertIn('pending.also { pending = null }', policy)
+        self.assertNotIn("SearchRootProbe.verify()", main)
 
     def test_menu_and_result_link_to_directory(self):
         code = self.read("SearchMainActivity.kt")
-        self.assertIn('SearchProductActivity.open(this, "permissions")', code)
-        self.assertIn("SearchAccessActivity::class.java", self.read("SearchProductActivity.kt"))
+        self.assertIn('SearchSettingsNavigation.product(this, "permissions")', code)
+        self.assertIn("SearchSettingsNavigation.access(this", self.read("SearchProductActivity.kt"))
+        self.assertIn("Intent(context, SearchAccessActivity::class.java)", self.read("SearchSettingsNavigation.kt"))
         self.assertIn("SearchShortcutsActivity::class.java", code)
         self.assertIn("查看全部快捷方式", code)
         self.assertIn("selected = false", code)

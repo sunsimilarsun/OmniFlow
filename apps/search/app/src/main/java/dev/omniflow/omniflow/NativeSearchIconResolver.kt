@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Local installed-package resources only. Discovery runs only when the picker is opened. */
+/** Local installed resources, private immutable PNGs and validated text. No network/URI loading. */
 object NativeSearchIconResolver {
     private const val MAX_APPS = 512
     private const val MAX_PACKS = 32
@@ -58,6 +58,7 @@ object NativeSearchIconResolver {
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             intent.data?.schemeSpecificPart?.let(::invalidatePackage)
+            NativeLocalSearch.invalidateCaches()
         }
     }
 
@@ -152,6 +153,11 @@ object NativeSearchIconResolver {
         indexes.snapshot().keys.filter { it.startsWith("$packageName|") }.forEach { indexes.remove(it) }
     }
 
+    internal fun invalidateAssets() {
+        generation.incrementAndGet()
+        bitmaps.snapshot().keys.filter { it.value.startsWith("asset:") }.forEach { bitmaps.remove(it) }
+    }
+
     private fun loadBitmap(context: Context, value: String?, targetPackage: String?, targetActivity: String?,
         sizePx: Int, tint: Int): Bitmap? {
         requireWorker()
@@ -175,6 +181,24 @@ object NativeSearchIconResolver {
         val key = BitmapKey(value!!, component, size, tint,
             "$stamp|${configuration.densityDpi}|${configuration.uiMode}|${configuration.locales.toLanguageTags()}", packages)
         bitmaps.get(key)?.let { return it }
+        if (spec.kind == "asset" || spec.kind == "text") {
+            val bitmap = if (spec.kind == "text") {
+                SearchIconTextRenderer.render(requireNotNull(SearchIconTextSpec.parse(value)), size)
+            } else {
+                val bytes = SearchIconAssets.readPng(context, requireNotNull(spec.resource))
+                val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+                try {
+                    require(source.width == SearchIconAssets.ICON_EDGE && source.height == SearchIconAssets.ICON_EDGE)
+                    Bitmap.createScaledBitmap(source, size, size, true)
+                } finally { source.recycle() }
+            }
+            if (generation.get() != epoch || Thread.currentThread().isInterrupted) {
+                bitmap.recycle()
+                return null
+            }
+            bitmaps.put(key, bitmap)
+            return bitmap
+        }
         val drawable = try {
             when (spec.kind) {
                 "glyph" -> OmniGlyph(spec.resource!!, tint)
@@ -329,7 +353,7 @@ object NativeSearchIconResolver {
         "${info.lastUpdateTime}:${if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()}:${info.applicationInfo?.sourceDir}"
     } catch (_: PackageManager.NameNotFoundException) { null }
 
-    private fun observePackages(context: Context) {
+    internal fun observePackages(context: Context) {
         if (!observingPackages.compareAndSet(false, true)) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED)

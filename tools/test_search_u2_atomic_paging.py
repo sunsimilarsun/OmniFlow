@@ -67,7 +67,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
                                 ("${id}_page", "Int"), ("${id}_scroll", "Int")):
             self.assertIn(f'outState.put{value_type}("{key}"', catalog)
             self.assertIn(f'state?.get{value_type}("{key}"', catalog)
-        self.assertIn('query = style.input("搜索应用或功能", state?.getString("catalog_query").orEmpty(), 200)', catalog)
+        self.assertIn('state?.getString("catalog_query") ?: intent.getStringExtra("catalog_query")', catalog)
+        self.assertIn('query = style.input("搜索应用或功能，例如：支付宝扫码", initialQuery, 200)', catalog)
         self.assertIn("InputFilter.LengthFilter(limit)", self.source("SearchProductStyle.kt"))
         switch = catalog.split("private fun selectGroup", 1)[1].split("private fun renderFilters", 1)[0]
         switch = re.sub(r"//[^\n]*", "", switch)
@@ -78,17 +79,22 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()
         pages = {x.get(ANDROID + "name"): x for x in
                  root.findall("./application/activity")}
-        self.assertEqual(len(pages), 6)
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
+        self.assertEqual({name.rsplit(".", 1)[-1] for name in pages}, {
+            "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
+            "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
+            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",
+            "SearchQuickActionsActivity", "SearchAdvancedActionsActivity", "SearchQrActivity", "SearchTextSelectionActivity"})
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity", "SearchAppearanceEditorActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         main = self.source("SearchMainActivity.kt")
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         perms = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}
         self.assertEqual(perms, {"android.permission.READ_CONTACTS",
-                                 "android.permission.READ_CALENDAR"})
+                                 "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
 
     def test_unit_tests_added_and_incremental_version(self):
         junit_dir = APP / "src/test/java/dev/omniflow/omniflow"

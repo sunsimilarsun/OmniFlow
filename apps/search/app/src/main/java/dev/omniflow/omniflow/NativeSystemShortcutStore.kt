@@ -81,17 +81,19 @@ internal object NativeSystemShortcutStore {
         }
         revision++
     }
-    @Synchronized fun save(context: Context, ref: Ref) {
+    @JvmOverloads
+    @Synchronized fun save(context: Context, ref: Ref, beforeCommit: () -> Unit = {}) {
         val current = load(context)
         require(OmniUiPreferences.read(context).scopes.apps) { "本机应用搜索已关闭" }
         NativeShortcutSearch.requireCurrent(context, ref)
-        if (ref in current) return
+        if (ref in current) { beforeCommit(); return }
         val pins = receipts(context)
         val exists = current.any { it.key == ref.key }
         require(exists || current.size < LIMIT) { "已保存的系统快捷方式达到上限" }
         // A label refresh must not silently lose management of an existing OS pin.
         // Preserve only after verifying the current exact ID, signer and profile.
         pins[ref.key]?.let { SearchPinnedShortcuts.validate(context, ref, it) }
+        beforeCommit()
         write(context, if (exists) current.map { if (it.key == ref.key) ref else it } else current + ref, pins)
     }
     @Synchronized fun pin(context: Context, ref: Ref) {
@@ -189,7 +191,9 @@ internal object NativeSystemShortcutStore {
                         "清单或页面已改变，请重新选择快捷方式"
                     }
                     if (pinned) SearchPinnedShortcuts.launch(activity, ref)
-                    else NativeShortcutSearch.open(activity, ref.owner, ref.id)
+                    else NativeShortcutSearch.openInSession(activity, ref.owner, ref.id) {
+                        epoch == revision && isCurrentSession() && SearchShortcutHost.isVisible(activity)
+                    }
                 })
             }
         }

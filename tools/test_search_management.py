@@ -82,7 +82,8 @@ class SearchManagementSourceTest(unittest.TestCase):
         self.assertIn('NativeSystemShortcutStore.repair',s)
     def test_query_evidence_after_permission_filter(self):
         s=source('SearchMainActivity');self.assertIn('SearchResultEvidence.contacts(permitted',s)
-        self.assertIn('extraSearchFields = { listOfNotNull(it.packageName) + staticFields[it].orEmpty() }',s)
+        self.assertIn('extraSearchFields = { listOfNotNull(it.packageName) + staticFields[it].orEmpty() +',s)
+        self.assertIn('it.configuredRule?.let(SearchEntryCatalog::commonSearchFields).orEmpty()',s)
         self.assertLess(s.index('val permitted = merged.filter'), s.index('SearchResultEvidence.contacts(permitted'))
     def test_query_evidence_is_ephemeral(self):
         s=source('SearchResultEvidence')
@@ -97,10 +98,17 @@ class SearchManagementSourceTest(unittest.TestCase):
         self.assertIn('preview = null',p)
     def test_no_unknown_format_silently_accepted(self):
         s=source('SearchBackupStore');self.assertIn('root.get("format") == FORMAT',s)
-        self.assertIn('require(keys(root) == setOf("format", "version", "createdAt", "sections"))',s)
+        self.assertIn('require(version is Int && version in 1..3)',s)
+        self.assertIn('require(keys(root) == if (version == 1) setOf("format", "version", "createdAt", "sections")',s)
+        self.assertIn('else setOf("format", "version", "createdAt", "sections", "assets"))',s)
+        self.assertIn('if (version == 1) require(keys(sections).all { it in legacySections })',s)
     def test_checksum_not_used_instead_of_validation(self):
         s=source('SearchBackupStore');self.assertIn('sha(payload) == item.get("sha256")',s)
         self.assertIn('validate(section, payload)',s)
     def test_backup_link_wired(self):
-        self.assertIn('SearchBackupActivity::class.java',source('SearchMainActivity'))
+        self.assertIn('SearchSettingsNavigation.backup(this)', source('SearchMainActivity'))
+        navigation = source('SearchSettingsNavigation')
+        self.assertIn('SearchBackupActivity::class.java', navigation)
+        self.assertIn('Intent.FLAG_ACTIVITY_NEW_TASK', navigation)
+        self.assertNotIn('addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)', navigation)
 if __name__=='__main__':unittest.main(verbosity=2)

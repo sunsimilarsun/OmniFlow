@@ -29,6 +29,8 @@ internal object SearchAppAdapterRegistry {
     private val ID = Regex("[a-z][a-z0-9_-]{2,63}")
     private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
     private val KEYWORDS = Regex("(?i)(?:token|secret|password|cookie|authorization)")
+    private val NON_SEARCH_SCHEMES = setOf("http", "intent", "android-app", "file", "content", "data",
+        "javascript", "about", "tel", "sms", "smsto", "mms", "mmsto", "mailto", "market", "callto", "geo")
 
     data class Adapter(
         val id: String,
@@ -39,10 +41,11 @@ internal object SearchAppAdapterRegistry {
         val referenceUrl: String
     )
     data class Load(val adapters: List<Adapter>, val warning: String?)
-    enum class State { HANDLER_FOUND, NOT_VISIBLE_OR_MISSING, NO_PUBLIC_HANDLER, QUERY_FAILED }
+    enum class State { HANDLER_FOUND, NOT_VISIBLE_OR_MISSING, NO_PUBLIC_HANDLER, DISABLED, RESTRICTED, QUERY_FAILED }
     data class Probe(val adapter: Adapter, val state: State, val explanation: String) {
         /** Handler resolution is only evidence, never a completed search test. */
         val handlerFound: Boolean get() = state == State.HANDLER_FOUND
+        val testable: Boolean get() = state !in setOf(State.DISABLED, State.RESTRICTED)
     }
 
     private fun objectKeys(obj: JSONObject): Set<String> =
@@ -94,20 +97,23 @@ internal object SearchAppAdapterRegistry {
         require(PACKAGE.matches(value.packageName) && value.packageName.length <= 200) {
             "适配器包名无效"
         }
-        // This is the only non-HTTPS registry endpoint. Imported JSON cannot
-        // opt into native schemes by copying a bundled ID or evidence label.
+        // Bundled official protocols have an exact identity. An explicitly user-supplied
+        // URI is an unverified candidate, with the same package-bound trial/save contract.
         val officialPoi = bundled && value.id == "amap-poi-search" &&
             value.packageName == "com.autonavi.minimap" && value.evidence == "official_app_uri" &&
             value.urlTemplate == "androidamap://poi?sourceApplication=OmniFlow&keywords={query}&dev=0" &&
             value.referenceUrl == "https://lbs.amap.com/api/amap-mobile/guide/android/search"
         require(officialPoi || value.evidence in setOf("official_web_url", "web_template_only",
             "user_supplied")) { "适配器证据分类无效" }
+        val uri = URI.create(value.urlTemplate.replace("{query}", "OmniFlowProbe"))
+        val nativeCandidate = value.evidence == "user_supplied" &&
+            uri.scheme?.lowercase(Locale.ROOT)?.let { it !in NON_SEARCH_SCHEMES && it != "https" } == true
         require(value.urlTemplate.length in 20..2048 &&
-            (officialPoi || value.urlTemplate.startsWith("https://")) &&
+            (officialPoi || nativeCandidate || value.urlTemplate.startsWith("https://")) &&
             value.urlTemplate.split("{query}").size == 2) {
-            "导入的适配器仅允许含一个 {query} 的 HTTPS 搜索链接"
+            "请提供含一个 {query} 的 HTTPS 或明确标为 user_supplied 的应用搜索 URI"
         }
-        val url = URI.create(value.urlTemplate.replace("{query}", "OmniFlowProbe"))
+        val url = uri
         val queryField = value.urlTemplate.substringAfter('?', "").substringBefore('#')
             .split('&').singleOrNull { part ->
                 part.substringBefore('=').isNotBlank() && "{query}" in part.substringAfter('=', "")
@@ -124,6 +130,9 @@ internal object SearchAppAdapterRegistry {
             require(ref.scheme == "https" && ref.host != null &&
                 ref.userInfo == null) { "文档链接必须是 HTTPS" }
         }
+        // Imports and saved rules use one execution contract, including reserved-scheme checks.
+        NativeRouteStore.validateAll(listOf(NativeRouteStore.Rule(value.id, value.name, "", value.urlTemplate,
+            "specifiedApp", "app_search", packageName = value.packageName, entryType = "public_deeplink")))
     }
 
     /** No runtime App queries while loading the versioned data registry. */
@@ -189,17 +198,25 @@ internal object SearchAppAdapterRegistry {
     @Suppress("DEPRECATION")
     fun probe(context: Context, adapter: Adapter): Probe {
         val pm = context.packageManager
+        if (adapter.packageName == context.packageName)
+            return Probe(adapter, State.RESTRICTED, "搜索目标不能指向 Search 自身")
+        var applicationQueryFailed = false
+        val application = try {
+            pm.getApplicationInfo(adapter.packageName, PackageManager.MATCH_DISABLED_COMPONENTS)
+        } catch (_: PackageManager.NameNotFoundException) { null }
+        catch (_: RuntimeException) { applicationQueryFailed = true; null }
+        if (application?.enabled == false)
+            return Probe(adapter, State.DISABLED, "目标应用已停用；启用应用后返回重试")
         val target = intentFor(adapter, "OmniFlowProbe")
         val matches = try {
-            pm.queryIntentActivities(target, PackageManager.MATCH_DEFAULT_ONLY)
+            pm.queryIntentActivities(target, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_DISABLED_COMPONENTS)
         } catch (_: RuntimeException) {
             return Probe(adapter, State.QUERY_FAILED,
                 "系统查询失败；不能据此断定应用不支持")
         }
-        if (matches.any { row ->
-                val info = row.activityInfo
-                info != null && info.packageName == adapter.packageName &&
-                    info.exported && info.enabled && info.applicationInfo.enabled &&
+        val owned = matches.mapNotNull { it.activityInfo }.filter { it.packageName == adapter.packageName }
+        if (owned.any { info ->
+                info.exported && info.enabled && info.applicationInfo?.enabled != false &&
                     (info.permission.isNullOrBlank() ||
                         context.checkSelfPermission(info.permission) ==
                             PackageManager.PERMISSION_GRANTED)
@@ -207,13 +224,14 @@ internal object SearchAppAdapterRegistry {
             return Probe(adapter, State.HANDLER_FOUND,
                 "检测到指定 App 的公开搜索链接入口；尚未验证关键词搜索")
         }
-        val visible = try {
-            pm.getPackageInfo(adapter.packageName, 0).applicationInfo?.enabled == true
-        } catch (_: PackageManager.NameNotFoundException) { false }
-        catch (_: RuntimeException) { false }
-        return if (visible)
+        if (owned.isNotEmpty()) return if (owned.all { !it.enabled || it.applicationInfo?.enabled == false })
+            Probe(adapter, State.DISABLED, "目标搜索入口已停用；启用后返回重试")
+        else Probe(adapter, State.RESTRICTED, "目标搜索入口未公开或受权限限制，当前不能试运行")
+        return if (application != null)
             Probe(adapter, State.NO_PUBLIC_HANDLER,
                 "App 可见，但没有找到匹配此搜索 URL 的公开处理入口")
+        else if (applicationQueryFailed) Probe(adapter, State.QUERY_FAILED,
+            "系统查询失败；不能据此断定应用不支持")
         else Probe(adapter, State.NOT_VISIBLE_OR_MISSING,
             "App 可能未安装，或受到 Android 包可见性限制；不计为不支持")
     }

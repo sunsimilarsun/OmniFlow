@@ -40,9 +40,7 @@ internal object SearchQueryParser {
         if (input.length > 8192 || '\u0000' in input)
             return Parsed(Kind.TEXT, input, error = "查询过长或含无效字符")
         if (input.isEmpty()) return Parsed(Kind.EMPTY, "")
-        val lower = input.lowercase(Locale.ROOT)
-        if (lower.startsWith("http://") || lower.startsWith("https://") ||
-            lower.startsWith("www.")) {
+        if (SearchTextUrls.wholeWebAddress(input) != null) {
             return Parsed(Kind.URL, input)
         }
         if (looksLikeFormula(input)) return Parsed(Kind.FORMULA, input)

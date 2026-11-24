@@ -31,17 +31,31 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         self.assertIn('SearchQueryBatchPolicy.variants(parsed)',text('SearchMainActivity'))
     def test_failure_batch_is_wired(self):
         s=text('SearchMainActivity');self.assertIn('SearchQueryBatchPolicy.collect',s)
-        self.assertIn('{ it is OperationCanceledException }',s);self.assertIn('local.failures > 0',s)
+        self.assertIn('{ it is OperationCanceledException }',s);self.assertIn('currentLocal.failures > 0',s)
+        self.assertIn('enriched?.local?.takeIf { it.failures == 0 }',s)
+        # Optional phonetics fall back to the independently delivered saved-static lane.
+        self.assertIn('enriched?.static?.takeIf { it.failures == 0 }',s)
+        self.assertIn('?: update?.values?.get("saved_static")?.static ?: staticResult',s)
     def test_all_keyword_statuses_merged(self):
         s=text('SearchMainActivity');self.assertIn('SearchQueryBatchPolicy.mergeStatus(results.map(field))',s)
         self.assertIn('contactsStatus = merge { it.contactsStatus }',s)
         self.assertIn('calendarStatus = merge { it.calendarStatus }',s)
     def test_revoked_private_results_removed(self):
-        s=text('SearchMainActivity');self.assertIn('"contact" -> status?.contactsGranted == true',s)
-        self.assertIn('"calendar" -> status?.calendarGranted == true',s)
+        s=text('SearchMainActivity')
+        self.assertIn('status.contactsGranted && hasPermission(Manifest.permission.READ_CONTACTS)',s)
+        self.assertIn('status.calendarGranted && hasPermission(Manifest.permission.READ_CALENDAR)',s)
+        delivery=s[s.index('private fun presentBatch'):s.index('private fun mergedQueryStatus')]
+        self.assertIn('hasPermission(Manifest.permission.READ_CONTACTS)',delivery)
+        self.assertIn('hasPermission(Manifest.permission.READ_CALENDAR)',delivery)
+        self.assertIn('SearchResultWindow.withPersonalAccess',delivery)
     def test_no_false_permission_when_not_queried(self):
-        s=text('SearchMainActivity');self.assertIn('if (!enabled || granted == false)',s)
-        self.assertIn('else if (status == null)',s)
+        s=text('SearchMainActivity')
+        footer=s[s.index('private fun renderResultFooter'):s.index('private fun showLanding')]
+        # Authorization now lives in settings. Pending and denied are not presented as query errors.
+        self.assertIn('"permission_denied", "permission_required", "host_permission_required"',footer)
+        self.assertIn('pendingSources.isNotEmpty()',footer)
+        self.assertNotIn('openAccessModes()',footer)
+        self.assertNotIn('开启联系人搜索',footer)
     def test_failure_not_presented_as_empty(self):
         self.assertIn('本次检索未完整返回',text('SearchMainActivity'))
     def test_pinned_receipt_not_orphaned(self):
@@ -63,7 +77,14 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         self.assertIn('SearchValuePolicy.nonNegativeLong',text('SearchHistoryStore'))
     def test_assistant_stale_refresh_invalidated(self):
         s=text('SearchAccessActivity');self.assertIn('private fun beginAssistantRequest()',s)
-        self.assertIn('generation++; statusJob?.cancel(true); statusJob = null; checking = false',s)
+        begin=s[s.index('private fun beginAssistantRequest'):s.index('private fun refresh')]
+        self.assertLess(begin.index('monitor.stop()'),begin.index('assistantPending = true'))
+        monitor=text('SearchPermissionStateMonitor')
+        stop=monitor[monitor.index('fun stop()'):monitor.index('fun close()')]
+        self.assertIn('generation++',stop)
+        self.assertIn('ui.removeCallbacksAndMessages(null)',stop)
+        self.assertIn('reader.cancel()',stop)
+        self.assertIn('if (!active || generation != token || !current()) return@post',monitor)
         self.assertGreaterEqual(s.count('beginAssistantRequest()'),3)
     def test_root_return_consent_not_persisted_for_replay(self):
         s=text('SearchAccessActivity');self.assertIn('verifyAfterManager = retained?.verifyAfterManager ?: false',s)

@@ -36,7 +36,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         perms = {x.get(ns + "name") for x in root.findall("uses-permission")}
         self.assertEqual(perms, {
             "android.permission.READ_CONTACTS",
-            "android.permission.READ_CALENDAR"
+            "android.permission.READ_CALENDAR", "android.permission.CAMERA"
         })
         activities = application.findall("activity")
         names = {x.get(ns + "name") for x in activities}
@@ -46,7 +46,16 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchCatalogActivity",
             "dev.omniflow.omniflow.SearchAccessActivity",
             "dev.omniflow.omniflow.SearchShortcutsActivity",
-            "dev.omniflow.omniflow.SearchProductActivity"
+            "dev.omniflow.omniflow.SearchProductActivity",
+            "dev.omniflow.omniflow.SearchPersonalActivity",
+            "dev.omniflow.omniflow.SearchBackupActivity",
+            "dev.omniflow.omniflow.SearchSettingsHubActivity",
+            "dev.omniflow.omniflow.SearchIconSettingsActivity",
+            "dev.omniflow.omniflow.SearchAppearanceEditorActivity",
+            "dev.omniflow.omniflow.SearchQuickActionsActivity",
+            "dev.omniflow.omniflow.SearchAdvancedActionsActivity",
+            "dev.omniflow.omniflow.SearchQrActivity",
+            "dev.omniflow.omniflow.SearchTextSelectionActivity"
         })
         services = {item.get(ns + "name"): item for item in application.findall("service")}
         self.assertEqual(set(services), {
@@ -62,7 +71,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         self.assertFalse(application.findall("provider"))
         self.assertFalse(application.findall("receiver"))
         self.assertEqual(sum(x.get(ns + "exported") == "true" for x in activities), 1)
-        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), 5)
+        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), len(names) - 1)
         self.assertEqual(next(x for x in activities if
             x.get(ns + "name") == "dev.omniflow.omniflow.SearchCatalogActivity"
         ).get(ns + "exported"), "false")
@@ -97,7 +106,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         main = (SRC / "SearchMainActivity.kt").read_text(encoding="utf-8")
         settings = (SRC / "SearchSettingsActivity.kt").read_text(encoding="utf-8")
         self.assertIn("FloatingSearchPanel(", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         self.assertIn("SearchQueryParser.parse(", main)
         self.assertIn("UnifiedSearchRanking.order(", main)
         self.assertIn("NativeRouteDispatch.execute(", main)
@@ -114,7 +123,8 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         activity = (SRC / "SearchMainActivity.kt").read_text(encoding="utf-8")
         tests = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow"
                  / "SearchDeepLinkShortcutTest.kt").read_text(encoding="utf-8")
-        self.assertIn('actionType in setOf("activity", "deepLink")', native_search)
+        self.assertIn('rule == selected.configuredRule', native_search)
+        self.assertIn('route.rule.advancedAction', native_search)
         self.assertIn('actionType !in setOf("url", "activity", "deepLink")', policy)
         self.assertIn('r.actionType == "deepLink"', rule)
         self.assertIn('if (rule.browsableShortcut)', dispatch)

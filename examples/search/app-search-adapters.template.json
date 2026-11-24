@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "adapters": [
+    {
+      "id": "my-baidu-map-search",
+      "name": "百度地图 · 地点搜索",
+      "packageName": "com.baidu.BaiduMap",
+      "urlTemplate": "baidumap://map/place/search?query={query}&region={city}&src=andr.omniflow.search",
+      "evidence": "user_supplied",
+      "referenceUrl": "https://lbsyun.baidu.com/docs/webapi?title=mapadjustment%2Furi%2Fandriod"
+    },
+    {
+      "id": "my-tencent-map-search",
+      "name": "腾讯地图 · 地点搜索",
+      "packageName": "com.tencent.map",
+      "urlTemplate": "qqmap://map/search?keyword={query}&referer={developerKey}",
+      "evidence": "user_supplied",
+      "referenceUrl": "https://lbs.qq.com/webApi/uriV1/uriGuide/uriMobilePoisearch"
+    }
+  ]
+}

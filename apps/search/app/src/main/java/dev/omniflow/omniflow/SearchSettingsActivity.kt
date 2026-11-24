@@ -47,6 +47,8 @@ class SearchSettingsActivity : Activity() {
     private lateinit var rows: LinearLayout
     private var rules = emptyList<NativeRouteStore.Rule>()
     private var prefs = SearchUiPreferences()
+    private val appearanceIcons by lazy { SearchButtonIconBinder(this) }
+    private var iconOverrides = emptyMap<String, String>()
     private var loading = true
     private var ruleWriteInFlight = false
     private var generation = 0L
@@ -175,6 +177,7 @@ class SearchSettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        appearanceIcons.cancel()
         generation++
         pendingSourceFilter?.let(ui::removeCallbacks)
         pendingSourceFilter = null
@@ -199,7 +202,9 @@ class SearchSettingsActivity : Activity() {
         else if (rules.isEmpty()) renderLoading()
         else render()
         io.execute {
+            var loadedIcons = emptyMap<String, String>()
             val result = runCatching {
+                loadedIcons = SearchIconOverrides.read(applicationContext)
                 Triple(NativeRouteStore.loadAll(applicationContext),
                     OmniUiPreferences.read(applicationContext),
                     runCatching { NativePickedShortcutStore.load(applicationContext) })
@@ -209,6 +214,7 @@ class SearchSettingsActivity : Activity() {
                 loading = false
                 ruleWriteInFlight = false
                 result.onSuccess { (r, p, selected) ->
+                    iconOverrides = loadedIcons
                     val preserveList = sourceRows != null && prefs == p
                     rules = r
                     prefs = p
@@ -346,20 +352,23 @@ class SearchSettingsActivity : Activity() {
             updatePrefs { p -> p.copy(showSourceLabels = enable) }
         }
         actionButton("浅色 / 深色 / 跟随系统") { showThemePicker() }
+        actionButton("应用、入口与按钮图标") { SearchSettingsNavigation.icons(this) }
 
         heading("备份与维护")
+        actionButton("导入应用快捷入口 JSON（候选）") { showShortcutCandidateImportDialog() }
+        actionButton("复制应用快捷入口候选 JSON") { exportShortcutCandidates() }
+        description("标准快捷方式会在各应用的快捷入口列表中读取；特殊入口可通过 JSON 补充。" +
+            "导入后按应用查看，点击打开，长按后才加入可直接搜索的快捷入口。")
         actionButton("导入应用搜索适配器 JSON（候选规则）") {
             showAdapterImportDialog()
         }
         actionButton("复制自定义适配器 JSON") {
             exportCustomAdapters()
         }
-        description("适配器 JSON 仅保存待验证的 HTTPS 搜索链接模板；" +
+        description("适配器 JSON 保存待验证的网页链接或公开应用搜索 URI；" +
             "不会直接修改已启用来源、快捷入口或默认搜索方式。")
-        description("规则 JSON 只备份搜索来源，不包含从应用选择的快捷方式、" +
-            "敏感授权或外观偏好。快捷方式仍留在 Search 私有存储。")
-        actionButton("复制规则 JSON") { exportRules() }
-        actionButton("从 JSON 导入（会覆盖）", mutatesRules = true) { showImportDialog() }
+        description("完整配置、图标资产与旧格式导入统一在备份页面预览和处理；系统授权不会随备份恢复。")
+        actionButton("完整备份、导入预览与冲突处理") { SearchSettingsNavigation.backup(this) }
         actionButton("恢复默认网页来源", mutatesRules = true) {
             AlertDialog.Builder(this).setTitle("恢复默认来源？")
                 .setMessage("这将覆盖全部现有来源，请先复制 JSON 备份。")
@@ -537,6 +546,7 @@ class SearchSettingsActivity : Activity() {
      * The source list is display-only: original indices and IDs are preserved.
      */
     private fun renderSourceRows() {
+        appearanceIcons.cancel()
         try {
             drawSourceRows()
         } catch (error: RuntimeException) {
@@ -801,7 +811,7 @@ class SearchSettingsActivity : Activity() {
     private fun compactSourceRow(
         container: LinearLayout, title: String, subtitle: String, glyph: String,
         enabled: Boolean?, onToggle: ((Boolean) -> Unit)?,
-        onOpen: () -> Unit, onMenu: (View) -> Unit
+        onOpen: () -> Unit, onMenu: (View) -> Unit, item: NativeLocalSearch.Item? = null
     ) {
         val palette = OmniPalette.current(this, prefs.theme)
         val card = LinearLayout(this).apply {
@@ -820,6 +830,7 @@ class SearchSettingsActivity : Activity() {
                 palette.wash, 13)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        if (item != null) appearanceIcons.imageTarget(glyphView, item, prefs, iconOverrides, palette.text, 32)
         card.addView(glyphView, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
             rightMargin = dp(10)
         })
@@ -891,7 +902,8 @@ class SearchSettingsActivity : Activity() {
         compactSourceRow(container, entry.label, "应用快捷入口 · " + entry.owner,
             "shortcut", null, null,
             onOpen = { showPickedShortcutDetails(entry) },
-            onMenu = { view -> showPickedShortcutMenu(entry, view) })
+            onMenu = { view -> showPickedShortcutMenu(entry, view) },
+            item = NativeLocalSearch.Item("picked_shortcut", entry.label, "应用提供", packageName = entry.owner, shortcutId = entry.id))
     }
 
     private fun showPickedShortcutDetails(entry: NativePickedShortcutStore.Entry) {
@@ -905,10 +917,12 @@ class SearchSettingsActivity : Activity() {
         val popup = PopupMenu(this, anchor)
         popup.menu.add(0, 1, 0, "查看详情")
         popup.menu.add(0, 2, 1, "删除快捷入口")
+        popup.menu.add(0, 3, 2, "编辑图标")
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> { showPickedShortcutDetails(entry); true }
                 2 -> { confirmPickedShortcutDeletion(entry); true }
+                3 -> { SearchSettingsNavigation.editAppearance(this, SearchProductPolicy.pickedKey(entry.id), entry.label, entry.owner, "app:${entry.owner}"); true }
                 else -> false
             }
         }
@@ -960,7 +974,9 @@ class SearchSettingsActivity : Activity() {
                 })
             },
             onOpen = { editRule(rule) },
-            onMenu = { anchor -> showRuleMenu(rule, position, anchor) })
+            onMenu = { anchor -> showRuleMenu(rule, position, anchor) },
+            item = NativeLocalSearch.Item("configured_shortcut", rule.name, "配置入口", packageName = rule.packageName,
+                componentName = rule.targetClass, routeRuleId = rule.id).bindConfiguredRoute(rule))
     }
 
     /** Keep each rule's original index even when the list is filtered. */
@@ -996,6 +1012,7 @@ class SearchSettingsActivity : Activity() {
             }
         }
         action("编辑") { editRule(rule) }
+        action("编辑图标") { SearchSettingsNavigation.editAppearance(this, SearchProductPolicy.routeKey(rule.id), rule.name, rule.packageName, SearchIconTarget.fallback(rule)) }
         action("上移", index > 0) { moveRule(index, -1) }
         action("下移", index < rules.lastIndex) { moveRule(index, 1) }
         action("删除") { confirmDelete(rule) }
@@ -1006,7 +1023,8 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun editRule(rule: NativeRouteStore.Rule) {
-        if (rule.actionType == "app_search") showAppSearchEditor(rule)
+        if (rule.actionType in setOf("intent", "shell")) SearchSettingsNavigation.advanced(this, rule.id)
+        else if (rule.actionType == "app_search") showAppSearchEditor(rule)
         else showEditor(rule, rule.actionType == "activity")
     }
 
@@ -1511,6 +1529,74 @@ class SearchSettingsActivity : Activity() {
         }
     }
 
+    private fun exportShortcutCandidates() {
+        io.execute {
+            val result = runCatching { SearchImportedShortcutRegistry.exportCustom(applicationContext) }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                result.onSuccess { raw ->
+                    runCatching {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow Search shortcut candidates", raw))
+                    }.onSuccess { toast("快捷入口候选已复制") }
+                        .onFailure { toast("复制失败：" + (it.message ?: "系统剪贴板不可用")) }
+                }.onFailure { toast("读取候选失败：" + (it.message ?: "数据不可用")) }
+            }
+        }
+    }
+
+    private fun showShortcutCandidateImportDialog() {
+        val field = EditText(this).apply {
+            hint = "{\"schemaVersion\":1,\"shortcuts\":[...]}"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(InputFilter.LengthFilter(128 * 1024))
+            minLines = 5; maxLines = 9
+            OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("导入应用快捷入口候选")
+            .setMessage("替换导入候选清单，保留已保存的快捷入口。导入不会启动应用；" +
+                "之后在对应应用的“快捷入口”中点击打开，长按收藏。建议先复制原候选 JSON。")
+            .setView(field).setPositiveButton("检查 JSON", null).setNegativeButton("取消", null).create()
+        dialog.setOnShowListener {
+            val check = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            check.setOnClickListener {
+                val raw = field.text.toString()
+                check.isEnabled = false
+                io.execute {
+                    val result = runCatching {
+                        SearchImportedShortcutRegistry.parse(raw) to SearchImportedShortcutRegistry.load(applicationContext)
+                    }
+                    ui.post {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                        check.isEnabled = true
+                        result.onFailure { toast("候选格式或现有数据无法读取：" + (it.message ?: "请检查 JSON")) }
+                            .onSuccess { (entries, expected) ->
+                                dialog.dismiss()
+                                val preview = entries.take(6).joinToString("\n") { "${it.name} · ${it.packageName}" }
+                                AlertDialog.Builder(this).setTitle("确认替换快捷入口候选？")
+                                    .setMessage("将保存 ${entries.size} 条用户提供的入口。原已收藏项保持不变。\n\n" + preview +
+                                        if (entries.size > 6) "\n另有 ${entries.size - 6} 条" else "")
+                                    .setPositiveButton("确认导入") { _, _ ->
+                                        io.execute {
+                                            val saved = runCatching {
+                                                SearchImportedShortcutRegistry.replaceCustom(applicationContext, raw, expected)
+                                            }
+                                            ui.post importComplete@{
+                                                if (isFinishing || isDestroyed) return@importComplete
+                                                saved.onSuccess { toast("已导入 $it 条候选，可在对应应用的快捷入口中查看") }
+                                                    .onFailure { toast("导入未确认：" + (it.message ?: "请重新检查")) }
+                                            }
+                                        }
+                                    }.setNegativeButton("取消", null).show()
+                            }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showAdapterImportDialog() {
         val field = EditText(this).apply {
             hint = "{\"schemaVersion\":1,\"adapters\":[...]}"
@@ -1523,7 +1609,7 @@ class SearchSettingsActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("导入应用搜索适配器候选")
-            .setMessage("仅接受经校验的 HTTPS 搜索模板。" +
+            .setMessage("接受经校验的 HTTPS 模板，或标为 user_supplied 的公开应用搜索 URI。" +
                 "导入会替换自定义适配器清单，不影响内置模板和已保存的搜索来源。" +
                 "所有新候选必须在目标 App 上手动试运行，不能直接认定兼容。")
             .setView(field)
