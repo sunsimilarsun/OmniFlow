@@ -117,7 +117,7 @@ class SearchAppSearchAvailabilityTest {
         val rule = requireNotNull(imported.rule).copy(enabled = true)
         assertTrue(rule.manualSearchPage)
         assertFalse(rule.acceptsQuery)
-        assertFalse(rule.dockVisible)
+        assertTrue(rule.dockVisible)
         assertEquals(SearchProductPolicy.APP_SEARCH, SearchProductPolicy.kind(rule.actionType, rule.entryType))
         val resolved = NativeRouteStore.resolve("我的关键词", rule, listOf(rule), false)
         assertEquals("", resolved.query)

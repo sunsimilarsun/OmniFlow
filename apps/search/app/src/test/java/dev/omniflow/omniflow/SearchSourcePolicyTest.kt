@@ -12,6 +12,9 @@ class SearchSourcePolicyTest {
         assertTrue(SearchSourcePolicy.showInDock("app_search", "public_intent", true, true))
         assertTrue(SearchSourcePolicy.showInDock("app_search", "public_deeplink", true, true))
         assertTrue(SearchSourcePolicy.showInDock("app_search", "public_web", true, true))
+        assertTrue(SearchSourcePolicy.showInDock("app_search", "search_page", true, true))
+        assertFalse(SearchSourcePolicy.showInDock("app_search", "search_page", false, true))
+        assertFalse(SearchSourcePolicy.showInDock("app_search", "search_page", true, false))
         assertFalse(SearchSourcePolicy.showInDock("app_search", "open_only", true, true))
         assertFalse(SearchSourcePolicy.showInDock("activity", "", true, true))
         assertFalse(SearchSourcePolicy.showInDock("url", "", false, true))
@@ -20,6 +23,7 @@ class SearchSourcePolicyTest {
 
     @Test fun configuredDefaultIsNeverSilentlyReplaced() {
         val entries = listOf(
+            SearchSourcePolicy.Entry("page", "app_search", "search_page", true),
             SearchSourcePolicy.Entry("web", "url", "", true),
             SearchSourcePolicy.Entry("shortcut", "activity", "", true),
             SearchSourcePolicy.Entry("app", "app_search", "public_intent", true),
@@ -27,6 +31,7 @@ class SearchSourcePolicyTest {
         assertEquals("web", SearchSourcePolicy.defaultId(null, entries))
         assertEquals("app", SearchSourcePolicy.defaultId("app", entries))
         assertNull(SearchSourcePolicy.defaultId("shortcut", entries))
+        assertNull(SearchSourcePolicy.defaultId("page", entries))
         assertNull(SearchSourcePolicy.defaultId("disabled", entries))
         assertNull(SearchSourcePolicy.defaultId("missing", entries))
     }

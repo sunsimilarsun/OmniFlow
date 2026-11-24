@@ -376,6 +376,8 @@ class SearchProductActivity : Activity() {
                 require(NativeRouteStore.loadAll(applicationContext).firstOrNull { it.id == r.id } == r && r.enabled) { "入口已变化或停用，请刷新" }
                 OmniUiPreferences.update(applicationContext) { it.copy(defaultRuleId = r.id) }
             } })
+        }
+        if (r?.canShowInDock == true) {
             content.addView(style.button(if (r.showInDock) "从搜索栏移除" else "显示在搜索栏") {
                 sheet?.dismiss(); write { SearchEntryPresentation.replace(applicationContext, r, r.copy(showInDock = !r.showInDock)) }
             })
