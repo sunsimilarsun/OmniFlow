@@ -51,10 +51,18 @@ internal class MediaPlayerPanel(
         setPadding(dp(13), dp(13), dp(13), dp(13)); background = round(panel, 13, line)
         minimumWidth = dp(48); minimumHeight = dp(48); setOnClickListener { callback() }
     }
-    val videoView = PlayerView(context).apply { useController = false; setBackgroundColor(Color.BLACK) }
+    val videoView = PlayerView(context).apply {
+        useController = false
+        setKeepContentOnPlayerReset(true) // Pausing may release a cache loader while retaining this frame.
+        setBackgroundColor(Color.BLACK)
+    }
     private val stage = FrameLayout(context)
     private val header = LinearLayout(context)
     private val heading = label("媒体播放器", 16f)
+    private val back = image("back", "返回媒体入口") { action("back") }
+    private val returnWeb = button("返回网页") { action("return_web") }
+    private val audioReturnWeb = button("返回网页") { action("return_web") }
+    private var browserEntry = false
     private val origin = label("", 12f, muted)
     private val body = ScrollView(context)
     private val details = LinearLayout(context)
@@ -67,11 +75,13 @@ internal class MediaPlayerPanel(
     private val timeline = SeekBar(context).apply { max = 1000; progressTintList = ColorStateList.valueOf(accent); thumbTintList = ColorStateList.valueOf(accent); contentDescription = "播放进度" }
     private val elapsed = label("00:00", 12f, muted)
     private val duration = label("--:--", 12f, muted)
+    private val bufferLabel = label("当前播放缓冲尚未就绪", 11f, muted)
     private val previous = button("−10 秒") { action("seek_back") }
     private val next = button("+10 秒") { action("seek_forward") }
     private val speed = button("1.0× 倍速") { action("speed") }
     private val summary = label("尚未开始保存", 13f)
-    private val summaryDetail = label("点击上方「下载」按钮保存资源", 12f, muted)
+    private val summaryDetail = label("点击「保存」，缓存完成后自动生成文件", 12f, muted)
+    private val cacheControl = button("缓存管理") { action("cache") }
     private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progressTintList = ColorStateList.valueOf(accent) }
     private val fullFooter = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(5), dp(16), dp(8)); setBackgroundColor(0xC0101817.toInt()) }
     private val fullBack = image("back", "退出全屏") { action("back") }
@@ -100,11 +110,12 @@ internal class MediaPlayerPanel(
         addView(stage)
         header.orientation = LinearLayout.HORIZONTAL; header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(dp(14), dp(4), dp(14), dp(4))
-        header.addView(image("back", "返回网页") { action("back") }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        header.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
         val headText = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
         heading.maxLines = 1; origin.maxLines = 1; origin.ellipsize = android.text.TextUtils.TruncateAt.END
         headText.addView(heading); headText.addView(origin)
-        header.addView(headText, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)); addView(header)
+        header.addView(headText, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(returnWeb); returnWeb.visibility = View.GONE; addView(header)
         details.orientation = LinearLayout.VERTICAL; details.setPadding(dp(18), dp(16), dp(18), dp(25))
         title.maxLines = 3; subtitle.setPadding(0, dp(8), 0, dp(6))
         details.addView(title); details.addView(subtitle)
@@ -113,14 +124,15 @@ internal class MediaPlayerPanel(
         val times = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         times.addView(elapsed, LinearLayout.LayoutParams(0, dp(24), 1f)); duration.gravity = Gravity.END; times.addView(duration, LinearLayout.LayoutParams(0, dp(24), 1f))
         transport.addView(times)
+        transport.addView(bufferLabel)
         val seekRow = LinearLayout(context).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }
         seekRow.addView(previous, LinearLayout.LayoutParams(dp(75), dp(48)))
-        seekRow.addView(label("点击画面播放或暂停", 12f, muted).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        seekRow.addView(label("点击画面显示或隐藏控制；按钮播放或暂停", 12f, muted).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, dp(48), 1f))
         seekRow.addView(next, LinearLayout.LayoutParams(dp(75), dp(48))); transport.addView(seekRow); details.addView(transport)
         details.addView(label("播放操作", 12f, muted).apply { setPadding(0, dp(10), 0, dp(9)) })
         val operations = LinearLayout(context)
         val defs = listOf(Triple("landscape", "全屏", "expand"), Triple("playlist", "列表", "list"),
-            Triple("download", "下载", "download"), Triple("portrait", "竖屏全屏", "portrait"), Triple("pip", "画中画", "pip"))
+            Triple("save", "保存", "download"), Triple("portrait", "竖屏全屏", "portrait"), Triple("pip", "画中画", "pip"))
         defs.forEach { (id, caption, glyph) ->
             val cell = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isFocusable = true
@@ -133,15 +145,26 @@ internal class MediaPlayerPanel(
         }
         details.addView(operations)
         details.addView(speed, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)).apply { topMargin = dp(10); bottomMargin = dp(12) })
+        val tracks = LinearLayout(context)
+        tracks.addView(button("音轨 / 字幕 / 清晰度") { action("tracks") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        tracks.addView(button("外部播放器") { action("external") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        details.addView(tracks)
         val card = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(13), dp(13), dp(13), dp(13)); background = round(panel,16,line); isClickable = false }
         card.addView(summary); summaryDetail.setPadding(0, dp(6), 0, dp(9)); card.addView(summaryDetail)
         card.addView(bar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(5))); details.addView(card)
-        details.addView(label("播放与下载相互独立；退出播放不会主动取消保存任务。", 12f, muted).apply { setPadding(0, dp(14), 0, 0) })
+        val cacheActions = LinearLayout(context).apply { setPadding(0, dp(10), 0, 0) }
+        cacheActions.addView(cacheControl, LinearLayout.LayoutParams(0, dp(48), 1f))
+        cacheActions.addView(button("复制链接") { action("copy") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        cacheActions.addView(button("更多") { action("download") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        details.addView(cacheActions)
+        details.addView(label("播放暂停或退出页面后，已启动的完整缓存和保存任务继续。", 12f, muted).apply { setPadding(0, dp(14), 0, 0) })
         body.addView(details); addView(body)
         addView(fullFooter, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)); fullFooter.visibility = View.GONE
         addView(fullBack, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START).apply { leftMargin = dp(12); topMargin = dp(12) }); fullBack.visibility = View.GONE
         addView(fullList, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply { rightMargin=dp(12);topMargin=dp(12) }); fullList.visibility=View.GONE
         addView(audioSurface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); audioSurface.visibility = View.GONE
+        addView(audioReturnWeb, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply { rightMargin = dp(12); topMargin = dp(8) })
+        audioReturnWeb.visibility = View.GONE
         timeline.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar) { dragging = true; removeCallbacks(hideControls) }
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) = Unit
@@ -150,10 +173,11 @@ internal class MediaPlayerPanel(
     }
     fun setItem(item: MediaPlaylistStore.Item) {
         audio = item.isAudio()
-        title.text = item.title.ifBlank { "媒体资源" }; origin.text = item.originLabel()
+        title.text = item.displayTitle(); origin.text = item.originLabel()
         format.text = item.kind.ifBlank { "媒体" }
         audioSurface.setItem(item)
         audioSurface.visibility = if (audio) View.VISIBLE else View.GONE
+        audioReturnWeb.visibility = if (audio && browserEntry) View.VISIBLE else View.GONE
         stage.visibility = if (audio) View.GONE else View.VISIBLE
         videoView.visibility = if (audio) View.GONE else View.VISIBLE
         if (audio) {
@@ -163,6 +187,18 @@ internal class MediaPlayerPanel(
             setMode(mode)
         }
         requestLayout()
+    }
+    fun setBrowserEntry(value: Boolean) {
+        browserEntry = value
+        back.contentDescription = if (value) "返回网页" else "返回媒体入口"
+        returnWeb.visibility = if (value) View.VISIBLE else View.GONE
+        audioReturnWeb.visibility = if (audio && value) View.VISIBLE else View.GONE
+        if (value) { cacheControl.text = "暂停缓存"; cacheControl.isEnabled = false }
+    }
+    fun setCacheActions(caption: String, enabled: Boolean) {
+        cacheControl.text = caption
+        cacheControl.isEnabled = enabled
+        cacheControl.alpha = if (enabled) 1f else .5f
     }
     fun isAudioItem(): Boolean = audio
     fun setAudioQueue(position: Int, count: Int, previous: Boolean, next: Boolean, repeat: AudioRepeatMode) {
@@ -183,13 +219,15 @@ internal class MediaPlayerPanel(
         val seekable = PlaybackMath.canSeek(s.durationMs, s.seekable)
         timeline.isEnabled = seekable && !s.preparing; previous.isEnabled = timeline.isEnabled; next.isEnabled = timeline.isEnabled
         if (!dragging) timeline.progress = PlaybackMath.toSlider(s.positionMs, s.durationMs)
+        bufferLabel.text = "播放位置 ${PlaybackMath.time(s.positionMs)} · 当前缓冲至 ${PlaybackMath.time(s.bufferedPositionMs)}（非保存进度）"
         speed.text = "${s.speed}× 倍速"
         if (!s.playing || s.error.isNotEmpty()) { removeCallbacks(hideControls); controlsShown = true }
         applyControlVisibility(); if(justStarted) scheduleHide()
     }
     fun renderDownload(text: String, detail: String, percent: Int?, indeterminate: Boolean) {
-        summary.text = text; summaryDetail.text = detail
+        summary.text = "持久保存 · $text"; summaryDetail.text = detail
         bar.isIndeterminate = indeterminate; if (!indeterminate) bar.progress = percent?.coerceIn(0,100) ?: 0
+        audioSurface.renderDownload(text, detail)
     }
     fun setMode(value: PlayerDisplayMode) {
         if (audio) {
@@ -248,16 +286,19 @@ internal class MediaPlayerPanel(
         container.addView(label(message,13f,muted).apply { setPadding(0,dp(8),0,dp(15)) })
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         rows.forEach { (caption, callback) -> list.addView(button(caption) { dialog.dismiss(); callback() }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(7) }) }
-        val scroll = ScrollView(activity).apply { addView(list) }
-        container.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
-        dialog.setContentView(container); dialog.setCanceledOnTouchOutside(true)
+        container.addView(list, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
+        // Scroll the title/message/actions together: a long message must not
+        // consume the entire short-window budget before the actions appear.
+        val scroll = ScrollView(activity).apply { addView(container); isFillViewport = false }
+        dialog.setContentView(scroll); dialog.setCanceledOnTouchOutside(true)
         dialog.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM) }
         dialog.show()
-        dialog.window?.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        // Bound the body so large playlists remain scrollable, including small landscape windows.
-        val available = (height * .68f).toInt().coerceAtLeast(dp(96))
-        val rowLimit = (available - dp(120)).coerceAtLeast(dp(48))
-        if (rows.size * dp(55) > rowLimit) scroll.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,rowLimit)
+        val available = height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val width = this.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        container.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        dialog.window?.setLayout(LayoutParams.MATCH_PARENT,
+            minOf(container.measuredHeight, (available * .85f).toInt()).coerceAtLeast(dp(48)))
         return dialog
     }
     override fun onDetachedFromWindow() { removeCallbacks(hideControls); super.onDetachedFromWindow() }
@@ -278,7 +319,7 @@ internal class PlayerGlyph(private val key: String, color: Int) : Drawable() {
             "fast_forward" -> {path(3f,5f,12f,12f,3f,19f,3f,5f);path(12f,5f,21f,12f,12f,19f,12f,5f)}
             "down" -> path(5f,9f,12f,16f,19f,9f)
             "more" -> {c.drawCircle(5f,12f,1.2f,pen);c.drawCircle(12f,12f,1.2f,pen);c.drawCircle(19f,12f,1.2f,pen)}
-            else -> {c.restoreToCount(mark); OmniGlyph(key,pen.color).apply{bounds=this@PlayerGlyph.bounds}.draw(c);return}
+            else -> {c.restoreToCount(mark); MediaGlyph(key,pen.color).apply{bounds=this@PlayerGlyph.bounds}.draw(c);return}
         }
         c.restoreToCount(mark)
     }
@@ -296,12 +337,12 @@ internal class AudioPlayerSurface(
     private val action: (String) -> Unit,
     private val seek: (Int) -> Unit,
 ) : FrameLayout(activity) {
-    private val palette = OmniPalette.current(activity)
-    private fun dp(n: Int) = OmniNativeUi.dp(context, n)
+    private val palette = MediaPalette.current(activity)
+    private fun dp(n: Int) = MediaNativeUi.dp(context, n)
     private fun bg(color: Int, radius: Int, outline: Int? = null) =
-        OmniNativeUi.background(context, color, radius, outline)
+        MediaNativeUi.background(context, color, radius, outline)
     private fun text(value: String, sp: Float, color: Int = palette.text) =
-        OmniNativeUi.label(context, value, sp, color)
+        MediaNativeUi.label(context, value, sp, color)
     private fun icon(key: String, description: String, onClick: () -> Unit) = ImageButton(context).apply {
         contentDescription = description
         setImageDrawable(PlayerGlyph(key, palette.text))
@@ -354,7 +395,9 @@ internal class AudioPlayerSurface(
     private val download = tool("下载", "保存音频", "download")
     private val queue = tool("队列", "播放队列", "playlist")
     private val source = text("", 12f, palette.secondary)
-    private val note = text("播放与下载共用资源身份和缓存。后台续播及系统媒体通知尚待服务接入，离开播放器会暂停。", 11f, palette.muted)
+    private val note = text("音频由系统媒体会话继续播放。暂停下载后，播放仍可能按需联网；已保存媒体可以严格离线播放。", 11f, palette.muted)
+    private val bufferInfo = text("", 11f, palette.muted)
+    private val savedInfo = text("持久保存 · 尚无保存记录", 12f, palette.secondary)
     private val miniLayer = FrameLayout(context).apply { setBackgroundColor(palette.screen) }
     private val miniTitle = text("音频资源", 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val miniStatus = text("", 11f, palette.secondary)
@@ -420,6 +463,7 @@ internal class AudioPlayerSurface(
         times.addView(status, LinearLayout.LayoutParams(0, -2, 2f))
         times.addView(duration, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(times)
+        content.addView(bufferInfo)
         val transport = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         for (button in listOf(previous, backwards)) transport.addView(button, LinearLayout.LayoutParams(0, dp(56), 1f))
         transport.addView(play, LinearLayout.LayoutParams(dp(64), dp(64)).apply { leftMargin = dp(5); rightMargin = dp(5) })
@@ -431,6 +475,7 @@ internal class AudioPlayerSurface(
         val divider = View(context).apply { setBackgroundColor(palette.line) }
         content.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
         content.addView(source.apply { setPadding(0, dp(19), 0, dp(10)) })
+        content.addView(savedInfo)
         content.addView(note.apply { setPadding(0, dp(4), 0, 0) })
         scroller.addView(content, FrameLayout.LayoutParams(-1, -2))
         full.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -474,7 +519,7 @@ internal class AudioPlayerSurface(
         full.visibility = if (value) View.GONE else View.VISIBLE
     }
     fun setItem(item: MediaPlaylistStore.Item) {
-        displayTitle = item.title.ifBlank { "音频资源" }
+        displayTitle = item.displayTitle()
         title.text = displayTitle; miniTitle.text = displayTitle
         subtitle.text = item.originLabel().ifBlank { "音频资源" }
         source.text = "来源 · " + item.originLabel() + " · " + item.kind.ifBlank { "音频" }
@@ -507,6 +552,7 @@ internal class AudioPlayerSurface(
         status.setTextColor(if (s.error.isBlank()) palette.muted else Color.rgb(183,72,56))
         elapsed.text = PlaybackMath.time(s.positionMs)
         duration.text = PlaybackMath.time(s.durationMs)
+        bufferInfo.text = "当前缓冲至 ${PlaybackMath.time(s.bufferedPositionMs)} · 非持久保存进度"
         val allowed = PlaybackMath.canSeek(s.durationMs, s.seekable) && !s.preparing
         progress.isEnabled = allowed
         backwards.isEnabled = allowed; forwards.isEnabled = allowed
@@ -516,10 +562,11 @@ internal class AudioPlayerSurface(
         miniProgress.progress = PlaybackMath.toSlider(s.positionMs, s.durationMs)
         (speed.getChildAt(0) as TextView).text = s.speed.toString() + "×"
     }
+    fun renderDownload(title: String, detail: String) { savedInfo.text = "持久保存 · $title\n$detail" }
 }
 
 /** Native, deterministic fallback artwork; never fetches invented album imagery. */
-internal class AudioCoverMotif(context: Context, private val palette: OmniPalette) : View(context) {
+internal class AudioCoverMotif(context: Context, private val palette: MediaPalette) : View(context) {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = resources.displayMetrics.density
         color = palette.accent; alpha = 70

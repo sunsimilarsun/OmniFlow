@@ -1,0 +1,31 @@
+{
+  "runtime": "Robolectric 4.14.1 \/ Android 15 shadows \/ actual Media3 1.9.4 cache and HTTP classes",
+  "resourceBytes": 2097152,
+  "servedBodyBytes": 2097152,
+  "requestCount": 9,
+  "largestRangeBytes": 262144,
+  "duplicateSaveAdditionalBytes": 0,
+  "offlineAdditionalBytes": 0,
+  "seekRequestedBeforeDownloadComplete": true,
+  "ignoredRangeBodyBytesRead": 0,
+  "changedVersionRejected": true,
+  "omittedValidatorRejected": true,
+  "rangeRequests": [
+    "bytes=0-262143",
+    "bytes=1572864-1638399",
+    "bytes=262144-524287",
+    "bytes=524288-786431",
+    "bytes=786432-1048575",
+    "bytes=1048576-1310719",
+    "bytes=1310720-1572863",
+    "bytes=1638400-1900543",
+    "bytes=1900544-2097151"
+  ],
+  "notVerified": [
+    "ExoPlayer rendering",
+    "DownloadService lifecycle",
+    "process recovery",
+    "HLS or DASH complete offline tracks",
+    "Browser APK handoff"
+  ]
+}

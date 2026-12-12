@@ -1,0 +1,30 @@
+{
+  "baseAndRemoteMain": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "branch": "feature/media-standalone-v1-20261109",
+  "workflowChecks": [
+    {
+      "path": ".github/workflows/android-apk.yml",
+      "blobSha": "11aab574e3a105e748ca91278940fb99447e7d8a",
+      "events": [
+        "workflow_dispatch"
+      ]
+    },
+    {
+      "path": ".github/workflows/cleanup-artifacts.yml",
+      "blobSha": "824d7e0de71f2a63b49314c8e6ef14b559aafc90",
+      "events": [
+        "workflow_dispatch"
+      ]
+    }
+  ],
+  "existingOpenPrs": [
+    137,
+    126
+  ],
+  "branchAssociatedPr": null,
+  "actionsInvoked": false,
+  "workflowFilesModified": false,
+  "mainUpdated": false,
+  "prCreatedOrMerged": false,
+  "scope": "Read-only pre-publication workflow and branch checks; code is published only to the independent Media branch"
+}

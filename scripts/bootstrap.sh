@@ -80,12 +80,15 @@ cp "$root/native/android/MediaWorkspaceBridge.kt" "$kotlin_dir/MediaWorkspaceBri
 cp "$root/native/android/PlaybackUiState.kt" "$kotlin_dir/PlaybackUiState.kt"
 cp "$root/native/android/PlaybackSessionOwner.kt" "$kotlin_dir/PlaybackSessionOwner.kt"
 cp "$root/native/android/MediaPlaylistStore.kt" "$kotlin_dir/MediaPlaylistStore.kt"
+cp "$root/native/android/MediaPlaylistUi.kt" "$kotlin_dir/MediaPlaylistUi.kt"
+cp "$root/native/android/MediaEntryState.kt" "$kotlin_dir/MediaEntryState.kt"
 cp "$root/native/android/DownloadTaskProjection.kt" "$kotlin_dir/DownloadTaskProjection.kt"
 cp "$root/native/android/MediaPlayerPanel.kt" "$kotlin_dir/MediaPlayerPanel.kt"
 cp "$root/native/android/PlayerModeController.kt" "$kotlin_dir/PlayerModeController.kt"
 cp "$root/native/android/PlayerPipActionReceiver.kt" "$kotlin_dir/PlayerPipActionReceiver.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
+cp "$root/native/android/MediaAdaptiveExport.kt" "$kotlin_dir/MediaAdaptiveExport.kt"
 cp "$root/native/android/MediaCapabilityPortAdapter.kt" "$kotlin_dir/MediaCapabilityPortAdapter.kt"
 cp "$root/native/android/MediaZipEntry.kt" "$kotlin_dir/MediaZipEntry.kt"
 cp "$root/native/android/MediaRecentItems.kt" "$kotlin_dir/MediaRecentItems.kt"
@@ -100,6 +103,8 @@ cp "$root/native/android/MediaNetworkStats.kt" "$kotlin_dir/MediaNetworkStats.kt
 cp "$root/native/android/MediaRangeOverlapLedger.kt" "$kotlin_dir/MediaRangeOverlapLedger.kt"
 cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
 cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
+cp "$root/native/android/MediaDownloadSelectionUi.kt" "$kotlin_dir/MediaDownloadSelectionUi.kt"
+cp "$root/native/android/MediaDownloadListPolicy.kt" "$kotlin_dir/MediaDownloadListPolicy.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
 cp "$root/native/android/BrowserSitePreferences.kt" "$kotlin_dir/BrowserSitePreferences.kt"
 cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentScripts.kt"
@@ -219,6 +224,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
     implementation("androidx.media3:media3-ui:1.9.4")
     implementation("androidx.media3:media3-database:1.9.4")
+    implementation("androidx.media3:media3-transformer:1.9.4")
     implementation("androidx.media3:media3-datasource:1.9.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

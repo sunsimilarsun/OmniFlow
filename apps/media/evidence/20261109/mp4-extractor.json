@@ -1,0 +1,59 @@
+{
+  "reports": [
+    {
+      "fixture": "head.mp4",
+      "resourceBytes": 3056397,
+      "durationUs": 24000000,
+      "seekable": true,
+      "trackCount": 2,
+      "sampleMimeTypes": [
+        "audio\/mp4a-latm",
+        "video\/avc"
+      ],
+      "extractedSamples": 1702,
+      "extractorSeekCount": 0,
+      "nonzeroOpenedOffsets": [],
+      "extractorReadCalls": 1703,
+      "extractionElapsedMs": 126,
+      "cachedResourceBytes": 3056397,
+      "networkRequests": 13,
+      "networkBytesRead": 3056397,
+      "offlineSeekOffset": 1577276,
+      "offlineSamples": 852,
+      "offlineAdditionalNetworkBytes": 0
+    },
+    {
+      "fixture": "tail.mp4",
+      "resourceBytes": 3056397,
+      "durationUs": 24000000,
+      "seekable": true,
+      "trackCount": 2,
+      "sampleMimeTypes": [
+        "audio\/mp4a-latm",
+        "video\/avc"
+      ],
+      "extractedSamples": 1702,
+      "extractorSeekCount": 2,
+      "nonzeroOpenedOffsets": [
+        3042927,
+        48
+      ],
+      "extractorReadCalls": 1705,
+      "extractionElapsedMs": 157,
+      "cachedResourceBytes": 3056397,
+      "networkRequests": 15,
+      "networkBytesRead": 3056397,
+      "offlineSeekOffset": 1563806,
+      "offlineSamples": 852,
+      "offlineAdditionalNetworkBytes": 0
+    }
+  ],
+  "runtime": "Actual Media3 1.9.4 Mp4Extractor and production HTTP\/cache adapters under Robolectric",
+  "offlineDataSource": "CacheDataSource with no upstream factory",
+  "notVerified": [
+    "device decoding",
+    "first rendered frame",
+    "foreground services",
+    "process recovery"
+  ]
+}

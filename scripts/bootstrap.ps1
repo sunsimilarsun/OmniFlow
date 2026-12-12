@@ -128,6 +128,7 @@ Copy-Item (Join-Path $project 'native/android/PlayerModeController.kt') (Join-Pa
 Copy-Item (Join-Path $project 'native/android/PlayerPipActionReceiver.kt') (Join-Path $kotlin 'PlayerPipActionReceiver.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaAdaptiveExport.kt') (Join-Path $kotlin 'MediaAdaptiveExport.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaCapabilityPortAdapter.kt') (Join-Path $kotlin 'MediaCapabilityPortAdapter.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaZipEntry.kt') (Join-Path $kotlin 'MediaZipEntry.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaRecentItems.kt') (Join-Path $kotlin 'MediaRecentItems.kt') -Force
@@ -248,6 +249,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
     implementation("androidx.media3:media3-ui:1.9.4")
     implementation("androidx.media3:media3-database:1.9.4")
+    implementation("androidx.media3:media3-transformer:1.9.4")
     implementation("androidx.media3:media3-datasource:1.9.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

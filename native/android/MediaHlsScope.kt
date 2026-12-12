@@ -53,7 +53,7 @@ object MediaHlsScope {
     } catch (_: Exception) { null }
 
     private fun origin(uri: URI): String {
-        val host = uri.host.lowercase(Locale.ROOT)
+        val host = uri.host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]")
         return "https://" + (if (host.contains(':')) "[$host]" else host) +
             (if (uri.port < 0 || uri.port == 443) "" else ":${uri.port}") + "/"
     }

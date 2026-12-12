@@ -17,7 +17,9 @@ object MediaRequestContext {
         requestHeaders: Map<String, String>,
         webViewUserAgent: String
     ): Map<String, String> {
-        if (MediaSniffer.safeHttpUrl(mediaUrl) == null) return emptyMap()
+        // Media owns this policy. A standalone player must not pull the
+        // Browser sniffer (or a WebView) into its dependency closure.
+        if (!safeHttpUrl(mediaUrl)) return emptyMap()
         val result = linkedMapOf<String, String>()
         val ua = webViewUserAgent.takeIf { it.length in 1..384 && it.none { ch -> ch.code < 32 || ch.code == 127 } }
         if (ua != null) result["User-Agent"] = ua
@@ -42,13 +44,22 @@ object MediaRequestContext {
         return result
     }
 
+    // Keep the context sanitizer a stateless compile-time helper: Browser may
+    // also compile it without depending on the player's private source policy.
+    private fun safeHttpUrl(raw: String): Boolean {
+        if (raw.length !in 1..8192 || raw.any { it.code <= 32 || it.code == 127 }) return false
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+        return uri.scheme?.lowercase(Locale.ROOT) in setOf("http", "https") &&
+            !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.port <= 65535
+    }
+
     private fun httpsOrigin(raw: String): String? = try {
         val uri = URI(raw)
         if (!uri.scheme.equals("https", ignoreCase = true) ||
             uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
             uri.port > 65535) null
         else {
-            val host = uri.host.lowercase(Locale.ROOT)
+            val host = uri.host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]")
             val address = if (host.contains(":")) "[$host]" else host
             "https://" + address + (if (uri.port < 0 || uri.port == 443) "" else ":" + uri.port) + "/"
         }

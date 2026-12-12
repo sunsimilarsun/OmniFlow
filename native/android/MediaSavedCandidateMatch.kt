@@ -29,7 +29,7 @@ object MediaSavedCandidateMatch {
         val uri = URI(url)
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
         if (scheme != "https" && scheme != "http") return null
-        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]") ?: return null
         if (host.isBlank() || uri.rawUserInfo != null || uri.rawFragment != null ||
             uri.port > 65535 || uri.port < -1) return null
         val path = uri.rawPath.orEmpty()
@@ -87,6 +87,15 @@ internal object MediaSourcePolicy {
         return kindByExtension[path.substringAfterLast('.', "")]
     }
 
+    fun sameOrigin(first: String, second: String): Boolean {
+        return try {
+            val left = URI(safeHttpUrl(first) ?: return false)
+            val right = URI(safeHttpUrl(second) ?: return false)
+            fun port(uri: URI) = if (uri.port >= 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+            left.scheme.equals(right.scheme, true) && left.host.equals(right.host, true) && port(left) == port(right)
+        } catch (_: Exception) { false }
+    }
+
     /** Never persist/forward Cookie, Authorization, query-bearing Referer or arbitrary headers. */
     fun safeHeaders(mediaUrl: String, offered: Map<String, String>): Map<String, String> {
         val valid = safeHttpUrl(mediaUrl) ?: return emptyMap()
@@ -107,7 +116,7 @@ internal object MediaSourcePolicy {
         if (!uri.scheme.equals("https", ignoreCase = true) ||
             uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
             uri.port > 65535 || uri.port == 0) return null
-        val host = uri.host.lowercase(Locale.ROOT)
+        val host = uri.host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]")
         val label = if (host.contains(":")) "[$host]" else host
         return "https://" + label +
             (if (uri.port == -1 || uri.port == 443) "" else ":" + uri.port) + "/"
@@ -123,12 +132,13 @@ internal object MediaSourcePolicy {
 internal object MediaCompletedCachePolicy {
     enum class Evidence { VERIFIED, MISSING, UNKNOWN }
 
-    fun classify(kind: String, expectedBytes: Long, fullyCached: Boolean): Evidence {
+    fun classify(kind: String, expectedBytes: Long, fullyCached: Boolean, indexedBytes: Long = -1): Evidence {
         val direct = kind.uppercase(Locale.ROOT) in setOf(
             "VIDEO", "AUDIO", "MP4", "M4V", "WEBM",
             "MP3", "M4A", "AAC", "OGG", "OGA", "WAV", "OPUS", "FLAC"
         )
         if (!direct || expectedBytes < 0L) return Evidence.UNKNOWN
+        if (expectedBytes > 0L && indexedBytes > 0L && expectedBytes != indexedBytes) return Evidence.MISSING
         if (expectedBytes == 0L) return Evidence.MISSING
         return if (fullyCached) Evidence.VERIFIED else Evidence.MISSING
     }

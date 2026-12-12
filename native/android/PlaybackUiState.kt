@@ -109,6 +109,8 @@ internal data class PlayerUiSnapshot(
     val canPrevious: Boolean = false, val canNext: Boolean = false,
     val repeatMode: AudioRepeatMode = AudioRepeatMode.ORDER,
     val sleepDeadlineElapsed: Long = 0L, val stopAtEnd: Boolean = false,
+    /** Playback buffer, never the persistent download progress. */
+    val bufferedPositionMs: Long = 0L,
 )
 
 /** Queue decisions contain only resource IDs. They never infer cache equivalence or download identity. */
