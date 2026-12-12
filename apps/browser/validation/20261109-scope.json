@@ -1,0 +1,30 @@
+{
+  "scope": "SOURCE_AND_SYNTAX_ONLY",
+  "os": "Linux",
+  "base_sha": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "branch": "feature/browser-standalone-v1-20261109",
+  "xml_parse": {
+    "result": "PASS",
+    "files": [
+      "apps/browser/app/src/main/AndroidManifest.xml",
+      "apps/browser/app/src/main/res/drawable/ic_browser.xml",
+      "apps/browser/app/src/main/res/values/styles.xml",
+      "apps/browser/contract-fixtures/receiver/app/src/main/AndroidManifest.xml"
+    ]
+  },
+  "android_gradle_build": "NOT_RUN_WINDOWS_EXECUTOR_UNAVAILABLE",
+  "android_lint_r8": "NOT_RUN",
+  "apk_installation": "NOT_RUN",
+  "webview_device_tests": "NOT_RUN",
+  "real_two_apk_integration": "NOT_RUN",
+  "test_receiver_android_installation": "NOT_RUN",
+  "cold_start_memory_apk_size_sniffing_performance": "NOT_RUN",
+  "github_actions": "NOT_INVOKED",
+  "main_merge": "NOT_PERFORMED",
+  "notes": [
+    "JVM tests use production pure Kotlin classes and real local HTTP sockets.",
+    "Kotlin PSI grammar parsing does not resolve Android types or prove APK build success.",
+    "Document-provider I/O is off the UI thread but has no hard provider timeout.",
+    "DNS callers have deadlines; at most two daemon OS resolver workers can remain occupied."
+  ]
+}

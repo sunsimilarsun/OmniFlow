@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_chrome_tabs">标签 %1$d</string>
+    <string name="browser_chrome_search_with">使用%1$s搜索</string>
+    <string name="browser_chrome_media_found">发现 %1$d 个媒体候选，查看媒体资源</string>
+</resources>

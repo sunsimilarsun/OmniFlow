@@ -1,0 +1,7 @@
+#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:1
+#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://fixture-protected",KEYFORMAT="com.apple.streamingkeydelivery"
+#EXTINF:1.0,
+high/segment-00.ts
+#EXT-X-ENDLIST

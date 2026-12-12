@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_message_gesture_scope">底部搜索框：右滑后退、左滑前进、上滑展开全部操作。以下仅设置网页顶部和内缘手势。</string>
+    <string name="browser_message_gesture_distance">识别距离 45–110 dp</string>
+    <string name="browser_message_gesture_edge">内缘区域 60–110 dp（避开系统手势边缘）</string>
+    <string name="browser_message_script_notice">仅添加可信脚本。脚本可读取和更改匹配网站的页面内容；有限支持 GM_addStyle 和 GM_info，不支持其他高权限 GM 功能、@require、自动更新或跨域特权请求。新建脚本默认关闭，导入安装需确认启用。document-start 不可用时在页面加载完成后执行。</string>
+    <string name="browser_message_script_empty">还没有脚本。可以粘贴 JavaScript，或导入含 UserScript 元数据的本地 .js 文件。</string>
+    <string name="browser_message_script_label">%1$s · v%2$s · %3$s</string>
+    <string name="browser_message_script_matches_with_excludes">%1$s\n排除：%2$s</string>
+    <string name="browser_message_script_run_at" translatable="false">\@run-at</string>
+    <string name="browser_message_subscription_limits">最多 5 个订阅，单文件 32 MiB、20 万网络规则、5 万元素规则；全部启用订阅合计最多 40 万网络和 10 万元素规则。仅执行支持的 ABP 语法，其余跳过；更新失败保留旧规则。</string>
+    <string name="browser_message_https_prefix" translatable="false">https://</string>
+    <string name="browser_message_file_picker_failure">无法打开 Android 文件选择器：%1$s</string>
+    <string name="browser_message_unknown_error">未知错误</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_media_page_omitted">已加入 %1$d 组；%2$d 条页面资源因来源或交接容量限制未加入，仍可返回网页查看</string>
+    <string name="browser_media_web_entries_expand">网页播放入口（%1$d） · 展开</string>
+    <string name="browser_media_web_entries_collapse">网页播放入口（%1$d） · 收起</string>
+</resources>

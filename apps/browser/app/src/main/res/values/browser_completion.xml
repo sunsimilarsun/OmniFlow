@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_about_version">版本 %1$s（%2$d）</string>
+    <string name="browser_default_search_source">自动 · %1$s</string>
+    <string name="browser_page_failed">页面加载失败：%1$s。可从菜单刷新重试，或编辑网址。</string>
+    <string name="browser_http_failed">网站返回 HTTP %1$d，页面未成功加载。可刷新重试或返回上一页。</string>
+    <string name="browser_download_confirm">来源：%1$s\n文件：%2$s\n位置：%3$s\n下载由 Android 系统管理，可从“下载 → 普通文件”查看结果。需要登录的文件可能下载失败。</string>
+</resources>
