@@ -46,7 +46,11 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchCatalogActivity",
             "dev.omniflow.omniflow.SearchAccessActivity",
             "dev.omniflow.omniflow.SearchShortcutsActivity",
-            "dev.omniflow.omniflow.SearchProductActivity"
+            "dev.omniflow.omniflow.SearchProductActivity",
+            "dev.omniflow.omniflow.SearchPersonalActivity",
+            "dev.omniflow.omniflow.SearchBackupActivity",
+            "dev.omniflow.omniflow.SearchSettingsHubActivity",
+            "dev.omniflow.omniflow.SearchIconSettingsActivity"
         })
         services = {item.get(ns + "name"): item for item in application.findall("service")}
         self.assertEqual(set(services), {
@@ -62,7 +66,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         self.assertFalse(application.findall("provider"))
         self.assertFalse(application.findall("receiver"))
         self.assertEqual(sum(x.get(ns + "exported") == "true" for x in activities), 1)
-        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), 5)
+        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), len(names) - 1)
         self.assertEqual(next(x for x in activities if
             x.get(ns + "name") == "dev.omniflow.omniflow.SearchCatalogActivity"
         ).get(ns + "exported"), "false")
@@ -97,7 +101,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         main = (SRC / "SearchMainActivity.kt").read_text(encoding="utf-8")
         settings = (SRC / "SearchSettingsActivity.kt").read_text(encoding="utf-8")
         self.assertIn("FloatingSearchPanel(", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         self.assertIn("SearchQueryParser.parse(", main)
         self.assertIn("UnifiedSearchRanking.order(", main)
         self.assertIn("NativeRouteDispatch.execute(", main)

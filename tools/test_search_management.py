@@ -102,5 +102,9 @@ class SearchManagementSourceTest(unittest.TestCase):
         s=source('SearchBackupStore');self.assertIn('sha(payload) == item.get("sha256")',s)
         self.assertIn('validate(section, payload)',s)
     def test_backup_link_wired(self):
-        self.assertIn('SearchBackupActivity::class.java',source('SearchMainActivity'))
+        self.assertIn('SearchSettingsNavigation.backup(this)', source('SearchMainActivity'))
+        navigation = source('SearchSettingsNavigation')
+        self.assertIn('SearchBackupActivity::class.java', navigation)
+        self.assertIn('Intent.FLAG_ACTIVITY_NEW_TASK', navigation)
+        self.assertNotIn('addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)', navigation)
 if __name__=='__main__':unittest.main(verbosity=2)

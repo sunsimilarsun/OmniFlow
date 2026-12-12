@@ -63,7 +63,9 @@ class SearchPerformanceTest(unittest.TestCase):
         self.assertIn("val aliases = sourceAliases()", code)
         self.assertIn("SearchQueryParser.parse(raw, aliases,", code)
         self.assertIn("if (loading)", code)
-        self.assertLess(code.index("preferencesLoaded = true"), code.index("NativeRouteStore.loadAll(applicationContext)"))
+        load = code.split("private fun loadSettingsAndSources()", 1)[1].split("private fun loadPersonalExtras", 1)[0]
+        self.assertIn("val app = applicationContext", load)
+        self.assertLess(load.index("preferencesLoaded = true"), load.index("NativeRouteStore.loadAll(app)"))
 
     def test_stale_frame_work_cancelled(self):
         code = (SOURCE / "SearchMainActivity.kt").read_text(encoding="utf-8")

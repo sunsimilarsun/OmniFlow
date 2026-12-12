@@ -136,7 +136,11 @@ class SearchPersonalActivity : Activity() {
         outState.putString("draft", draft?.let { SearchAppChoices.encode(it).toString() })
         super.onSaveInstanceState(outState)
     }
-    @Deprecated("Standalone minSdk24 Activity back handling")
+    // Android 13+ uses the registered OnBackInvokedCallback above. Android 7–12 still
+    // deliver Activity.onBackPressed; both paths share the unsaved-draft checks.
+    // Keep only this legacy bridge suppressed, never the Activity or the lint task.
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    @Deprecated("API 24–32 back compatibility; API 33+ uses OnBackInvokedCallback")
     override fun onBackPressed() { requestBack() }
     private fun requestBack() {
         if (page == "edit") navigate("apps") else if (page == "audit") navigate("pins") else finish()
@@ -265,7 +269,15 @@ class SearchPersonalActivity : Activity() {
         pageRows(rows, 20).forEach { row ->
             card(row.query, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(row.usedAt))) {
                 addView(button("填入搜索框，不自动搜索") {
-                    setResult(RESULT_OK, Intent().putExtra("query", row.query)); finish()
+                    if (callingActivity != null) {
+                        setResult(RESULT_OK, Intent().putExtra("query", row.query))
+                    } else {
+                        // Only this explicit history action fills Search. It never submits externally.
+                        startActivity(Intent(this@SearchPersonalActivity, SearchMainActivity::class.java)
+                            .setAction(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+                            .putExtra(Intent.EXTRA_PROCESS_TEXT, row.query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    finish()
                 })
                 addView(button("删除此条") { mutate("已删除", { SearchHistoryStore.remove(applicationContext, row) }) })
             }

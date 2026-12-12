@@ -108,7 +108,8 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
 
     def test_saved_selection_search_and_scope(self):
         code = self.read('SearchMainActivity.kt')
-        self.assertIn('NativeStaticShortcutStore.search', code)
+        self.assertIn('SearchStaticShortcutQuery.search', code)
+        self.assertIn('NativeStaticShortcutStore.load(context)', self.read('SearchStaticShortcutQuery.kt'))
         self.assertIn('queryScopes.apps', code)
         self.assertIn('staticReadFailed', code)
         self.assertIn('NativeStaticShortcutStore.openAsync(this, hit, { resumedForInput && session == sessionGeneration })', code)

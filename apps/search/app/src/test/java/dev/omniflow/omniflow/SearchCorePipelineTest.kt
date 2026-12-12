@@ -43,7 +43,15 @@ class SearchCorePipelineTest {
         assertEquals(SearchQueryParser.Kind.TEXT, query.kind)
         assertEquals(listOf("数学", "高考", "圆锥曲线", "压轴题"), query.terms)
         assertEquals("数学， 高考; 圆锥曲线、压轴题", query.text)
-        assertEquals(16, SearchQueryParser.parse(List(30) { "词$it" }.joinToString(" ")).terms.size)
+        // Since 0.26.0 the parser rejects over-limit local queries; it must not silently truncate.
+        val payload = List(30) { "词$it" }.joinToString(" ")
+        val rejected = SearchQueryParser.parse(payload)
+        assertTrue(rejected.terms.isEmpty())
+        assertNotNull(rejected.error)
+        assertEquals(payload, rejected.text) // explicit external searches keep their original text
+        val boundary = SearchQueryParser.parse(List(16) { "词$it" }.joinToString(" "))
+        assertEquals(16, boundary.terms.size)
+        assertNull(boundary.error)
     }
 
     private data class Hit(val id: String, val kind: String, val title: String,

@@ -114,6 +114,9 @@ class SearchMainActivity : Activity() {
             { openSettings() }, { showMessage("AI 接口尚未接入") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
+        panel.setPermissionActions(
+            { SearchSettingsNavigation.access(this, "assistant") },
+            { SearchSettingsNavigation.access(this, "root") })
         panel.setSourceLongPressAction { openSettings() }
         panel.setResultScope(resultScope, ::selectResultScope)
         root.addView(panel, FrameLayout.LayoutParams(-1, -1))
@@ -162,6 +165,7 @@ class SearchMainActivity : Activity() {
         cancelSearch()
         sourceBinder.cancel()
         componentGlass.stop()
+        panel.cancelIconLoads()
         SearchShortcutIcons.clear()
         super.onPause()
     }
@@ -191,6 +195,7 @@ class SearchMainActivity : Activity() {
         ui.removeCallbacks(showLaunchKeyboard)
         dismissTransientDialog()
         cancelSearch(); sourceBinder.cancel(); queryWorker.shutdownNow(); componentGlass.stop()
+        panel.cancelIconLoads()
         configurationLoader.close(); personalLoader.close()
         ui.removeCallbacksAndMessages(null)
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
@@ -372,6 +377,13 @@ class SearchMainActivity : Activity() {
         val choices = appChoices
         val includeApps = appearance.scopes.apps && appChoicesReady
         personalLoader.submit { current ->
+            val icons = runCatching { SearchButtonIconStore.read(app) }
+            if (!current()) return@submit
+            ui.post {
+                if (!resumedForInput || isFinishing || isDestroyed || loadGeneration != loadId) return@post
+                panel.setButtonIcons(icons.getOrDefault(emptyMap()))
+                icons.onFailure { showMessage("按钮图标配置读取失败，暂用默认图标；原文件未改动") }
+            }
             val history = runCatching { SearchHistoryStore.load(app) }
             if (!current()) return@submit
             ui.post {
@@ -584,7 +596,8 @@ class SearchMainActivity : Activity() {
         if (shortcut != null) {
             if (appearance.scopes.apps && SearchPersonalPolicy.visible(appChoices[shortcut.packageName],
                     "configured_shortcut", appChoicesReady)) {
-                panel.results.addView(panel.card(shortcut.name, "快捷别名 · " + shortcut.packageName.orEmpty(), "shortcut") {
+                panel.results.addView(panel.cardWithIcon(shortcut.name, "快捷别名 · " + shortcut.packageName.orEmpty(), "shortcut",
+                    bindIcon = { image -> loadSourceIcon(shortcut, image, iconGeneration) }) {
                     openShortcut(shortcut, parsed.text)
                 })
             } else panel.message("应用与快捷入口搜索已关闭，或此入口已隐藏/隐藏状态尚未就绪")
@@ -762,7 +775,8 @@ class SearchMainActivity : Activity() {
             }.apply { setOnLongClickListener { openPersonal("pins"); true } })
         }
         directEntries.take(8 - saved.size).forEach { rule ->
-            panel.results.addView(panel.card(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut") {
+            panel.results.addView(panel.cardWithIcon(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut",
+                bindIcon = { image -> loadSourceIcon(rule, image, iconGeneration) }) {
                 openShortcut(rule)
             })
         }
@@ -1023,7 +1037,8 @@ class SearchMainActivity : Activity() {
     /** Legacy v1 rules may still carry a generic globe icon. Preserve their
      * identity and show a recognizable source glyph without rewriting settings. */
     private fun sourceGlyph(rule: NativeRouteStore.Rule): String =
-        if (rule.iconKey != "globe") rule.iconKey
+        SourceIconSpec.parse(appearance.sourceIcons[rule.id])?.takeIf { it.kind == "glyph" }?.resource
+        ?: if (rule.iconKey != "globe") rule.iconKey
         else when (rule.id.lowercase(java.util.Locale.ROOT)) {
             "google" -> "google"
             "bing" -> "bing"
@@ -1058,16 +1073,31 @@ class SearchMainActivity : Activity() {
 
     private fun loadSourceIcon(rule: NativeRouteStore.Rule, image: ImageView, epoch: Long) {
         val value = appearance.sourceIcons[rule.id] ?: if (rule.packageName != null)
-            "app:" + rule.packageName else rule.iconKey
-        if (!value.startsWith("app:") && !value.startsWith("pack:")) return
+            "app:" + rule.packageName else sourceGlyph(rule)
+        val spec = SourceIconSpec.parse(value)
+        if (spec?.kind == "glyph") {
+            val drawable = OmniGlyph(requireNotNull(spec.resource), OmniPalette.current(this, appearance.theme).accent)
+            if (image === panel.selectedIconView) panel.setSelectedIconDrawable(drawable)
+            else image.setImageDrawable(drawable)
+            return
+        }
+        if (spec == null || spec.kind !in setOf("app", "pack")) return
         NativeSearchIconResolver.load(applicationContext, value, rule.packageName,
             rule.targetClass, dp(32), OmniPalette.current(this, appearance.theme).accent) { bitmap ->
-            if (bitmap != null && epoch == iconGeneration && image.isAttachedToWindow)
-                image.setImageDrawable(BitmapDrawable(resources, bitmap))
+            if (bitmap != null && resumedForInput && epoch == iconGeneration && image.isAttachedToWindow) {
+                val drawable = BitmapDrawable(resources, bitmap)
+                if (image === panel.selectedIconView) panel.setSelectedIconDrawable(drawable)
+                else image.setImageDrawable(drawable)
+            }
         }
     }
 
     private fun bindResultIcon(item: NativeLocalSearch.Item, image: ImageView) {
+        item.configuredRule?.let { rule ->
+            // A configured shortcut uses the same icon override as its management entry and Dock.
+            loadSourceIcon(rule, image, iconGeneration)
+            return
+        }
         val pkg = item.packageName ?: return
         val epoch = presentationGeneration
         var shortcutApplied = false
@@ -1094,13 +1124,14 @@ class SearchMainActivity : Activity() {
             },
             SearchGlassMenu.Item("权限与能力", "按需开启本机数据与助手能力", "shield") { openAccessModes() },
             SearchGlassMenu.Item("备份与导入预览", "分区备份、冲突对照和受控合并", "layers") {
-                startActivity(Intent(this, SearchBackupActivity::class.java))
+                SearchSettingsNavigation.backup(this)
             },
             SearchGlassMenu.Item("设置", "外观、启动、数据与维护", "settings") {
-                SearchProductActivity.open(this, "settings")
+                SearchSettingsNavigation.home(this)
             },
-            SearchGlassMenu.Item("搜索历史与应用偏好", "历史默认关闭；管理别名、置顶和隐藏", "layers") { openPersonal("history") },
-            SearchGlassMenu.Item("系统快捷方式固定管理", "明确固定、取消固定与移除清单", "shortcut") { openPersonal("pins") },
+            SearchGlassMenu.Item("按钮与来源图标", "逐项选择内置或已安装应用图标", "grid") { SearchSettingsNavigation.icons(this) },
+            SearchGlassMenu.Item("搜索历史与应用偏好", "历史默认关闭；管理别名、置顶和隐藏", "layers") { SearchSettingsNavigation.personal(this, "history") },
+            SearchGlassMenu.Item("系统快捷方式固定管理", "明确固定、取消固定与移除清单", "shortcut") { SearchSettingsNavigation.personal(this, "pins") },
             SearchGlassMenu.Item("全部快捷方式与诊断", "系统、已保存与静态入口", "layers") { openShortcuts("") },
             SearchGlassMenu.Item("刷新本机搜索", "不修改来源配置", "refresh") {
                 NativeLocalSearch.invalidateCaches(); SearchShortcutIcons.clear()
@@ -1139,7 +1170,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun openSettings() {
-        runCatching { SearchProductActivity.open(this, "sources") }
+        runCatching { SearchSettingsNavigation.product(this, "sources") }
             .onFailure { showMessage("暂时无法打开入口中心：" + it.javaClass.simpleName) }
     }
 
@@ -1159,7 +1190,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun openAccessModes() {
-        SearchProductActivity.open(this, "permissions")
+        SearchSettingsNavigation.product(this, "permissions")
     }
 
     private fun openShortcuts(query: String) {

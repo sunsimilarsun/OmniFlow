@@ -21,6 +21,7 @@ internal object SearchPinnedShortcuts {
             ?: error("系统快捷方式服务不可用")
     }
     private fun ownPins(launcher: LauncherApps, owner: String): Set<String> {
+        if (Build.VERSION.SDK_INT < 25) throw IllegalStateException("此系统不支持应用快捷方式")
         check(launcher.hasShortcutHostPermission()) { "固定或取消固定需要助手/桌面快捷方式资格" }
         // Never use PINNED_BY_ANY_LAUNCHER: pinShortcuts replaces THIS caller's whole set.
         val query = LauncherApps.ShortcutQuery().setPackage(owner)
@@ -51,6 +52,7 @@ internal object SearchPinnedShortcuts {
 
     /** Full same-profile pins owned by this caller. Null/error is NEVER an empty list. */
     fun inspectOwnPins(context: Context): List<ObservedPin> {
+        if (Build.VERSION.SDK_INT < 25) throw IllegalStateException("此系统不支持应用快捷方式")
         check(Looper.myLooper() != Looper.getMainLooper())
         val launcher = service(context)
         require(launcher.hasShortcutHostPermission()) { "需要助手/桌面资格才能核对系统固定状态；原记录未修改" }
@@ -72,6 +74,7 @@ internal object SearchPinnedShortcuts {
     }
 
     fun pin(context: Context, ref: NativeSystemShortcutStore.Ref): Receipt {
+        if (Build.VERSION.SDK_INT < 25) throw IllegalStateException("此系统不支持应用快捷方式")
         NativeShortcutSearch.requireCurrent(context, ref)
         val launcher = service(context)
         val beforeIdentity = identity(context, ref.owner)
@@ -85,6 +88,7 @@ internal object SearchPinnedShortcuts {
         return afterIdentity
     }
     fun unpin(context: Context, ref: NativeSystemShortcutStore.Ref) {
+        if (Build.VERSION.SDK_INT < 25) throw IllegalStateException("此系统不支持应用快捷方式")
         val launcher = service(context)
         val before = ownPins(launcher, ref.owner)
         if (ref.id !in before) return
@@ -93,12 +97,14 @@ internal object SearchPinnedShortcuts {
         SearchPinPolicy.requireExactReceipt(before - ref.id, confirmed)
     }
     fun validate(context: Context, ref: NativeSystemShortcutStore.Ref, receipt: Receipt) {
+        if (Build.VERSION.SDK_INT < 25) throw IllegalStateException("此系统不支持应用快捷方式")
         check(identity(context, ref.owner) == receipt) { "目标签名或用户资料已变化，请重新授权并固定" }
         val launcher = service(context)
         if (launcher.hasShortcutHostPermission()) NativeShortcutSearch.requireCurrent(context, ref)
         // Without host access, getShortcuts is unavailable. Only Android can verify this pin on launch.
     }
     fun launch(activity: Activity, ref: NativeSystemShortcutStore.Ref) {
+        if (Build.VERSION.SDK_INT < 25) throw IllegalStateException("此系统不支持应用快捷方式")
         try { service(activity).startShortcut(ref.owner, ref.id, null, null, Process.myUserHandle()) }
         catch (error: SecurityException) {
             throw IllegalStateException("系统不允许启动此固定入口；请恢复助手资格并重新固定", error)

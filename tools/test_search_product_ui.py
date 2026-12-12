@@ -19,7 +19,9 @@ class ProductUiSourceTest(unittest.TestCase):
     def test_private_product_activity(self):
         root = ET.parse(APP / 'AndroidManifest.xml').getroot()
         activities = root.findall('./application/activity')
-        self.assertEqual(len(activities), 6)
+        required = {'SearchPersonalActivity', 'SearchBackupActivity', 'SearchSettingsHubActivity', 'SearchIconSettingsActivity'}
+        self.assertTrue(required <= {a.get(NS+'name').split('.')[-1] for a in activities})
+        self.assertTrue(all(a.get(NS+'exported') == 'false' for a in activities if a.get(NS+'name').split('.')[-1] in required))
         product = next(a for a in activities if a.get(NS+'name').endswith('SearchProductActivity'))
         self.assertEqual(product.get(NS+'exported'), 'false')
         self.assertEqual(product.get(NS+'theme'), '@style/Theme.OmniFlowSearch.SafePage')
@@ -110,7 +112,7 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchCatalogActivity.kt','addOnLayoutChangeListener', 'compact', 'NativeSearchIconResolver.load')
     def test_static_results_still_filtered_and_deduplicated(self):
         self.contains('SearchResultScope.kt','"static_shortcut"')
-        self.contains('SearchMainActivity.kt','NativeStaticShortcutStore.search', '"static_shortcut" -> "shortcut:"', 'staticReadFailed')
+        self.contains('SearchMainActivity.kt','SearchStaticShortcutQuery.search', '"static_shortcut" -> "shortcut:"', 'staticReadFailed')
     def test_safe_background_writes_and_foreground_launch(self):
         self.contains('SearchProductActivity.kt','worker.shutdown()', 'if (!resumed || epoch != generation', 'NativeRouteStore.resolve', 'if (busy || isFinishing || isDestroyed) return')
     def test_version_advances_both_parents(self):

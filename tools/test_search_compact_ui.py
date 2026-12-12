@@ -100,13 +100,14 @@ class SearchCompactSourceTest(unittest.TestCase):
         self.assertIn("sourceRules.filter { it.dockVisible }", code("SearchMainActivity.kt"))
         self.assertNotIn("sources.addView(manage", panel)
 
-    def test_category_strip_has_one_stationary_glass_surface(self):
+    def test_category_items_have_separate_glass_surfaces(self):
         panel = code("FloatingSearchPanel.kt")
         surfaces = panel.split("fun glassSurfaces()", 1)[1].split("fun selected", 1)[0]
-        self.assertIn("surface, dock, scopeSurface", surfaces)
+        self.assertIn("scopeTabs.glassSurfaces()", surfaces)
         self.assertIn("scopeSurface.addView(scopeTabs", panel)
-        self.assertIn("scopeSurface.background = style.glass(17, backgroundBlur)", panel)
-        self.assertNotIn("scopeTabs", surfaces)
+        self.assertIn("scopeSurface.setBackgroundColor(Color.TRANSPARENT)", panel)
+        self.assertIn("scopeTabs.setSeparateGlass(true)", panel)
+        self.assertNotIn("surface, dock, scopeSurface", surfaces)
         self.assertNotIn("sources", surfaces)
         self.assertNotIn("translationX", panel)
 
@@ -114,7 +115,8 @@ class SearchCompactSourceTest(unittest.TestCase):
         main = code("SearchMainActivity.kt")
         landing = function(main, "showLanding")
         self.assertNotIn("resultHeading(", landing)
-        self.assertIn("panel.card(rule.name,", landing)
+        self.assertIn("panel.cardWithIcon(rule.name,", landing)
+        self.assertIn("loadSourceIcon(rule, image, iconGeneration)", landing)
         self.assertIn('panel.card("发现入口",', landing)
         self.assertIn('panel.resultHeading("本机结果",', main)
 
