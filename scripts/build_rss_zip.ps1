@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$Output,
   [Parameter(Mandatory)][string]$Core13Apk,
+  [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedCoreSha256,
   [Parameter(Mandatory)][string]$D8Jar,
   [string]$Python = 'python',
   [string]$FlutterSdk = 'D:\Android\Flutter\flutter-3.35.7',
@@ -17,6 +18,9 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not (Test-Path -LiteralPath $Core13Apk -PathType Leaf)) { throw 'Core13 APK not found' }
+if ((Get-FileHash -LiteralPath $Core13Apk -Algorithm SHA256).Hash -ine $ExpectedCoreSha256) {
+  throw 'Core APK does not match the explicitly selected baseline SHA-256'
+}
 if (-not (Test-Path -LiteralPath $D8Jar -PathType Leaf)) { throw 'D8 compiler not found' }
 if (-not (Test-Path -LiteralPath $DebugKeystore -PathType Leaf)) { throw 'Local signing keystore not found' }
 if (Test-Path -LiteralPath $Output) { throw 'Output must be a new directory' }
@@ -38,8 +42,9 @@ if (-not (Test-Path $androidJar)) { throw 'Android 36 platform unavailable' }
 
 # Core 13 release must be the actual APK, not a source manifest or a debug-class stub.
 $badging = (& $aapt dump badging $Core13Apk | Select-String "^package:")
-if ($LASTEXITCODE -ne 0 -or -not $badging -or $badging.Line -notmatch "versionCode='13'") {
-  throw 'Paired APK is not Core versionCode 13'
+if ($LASTEXITCODE -ne 0 -or -not $badging -or
+    $badging.Line -notmatch "versionCode='(\d+)'" -or [int]$Matches[1] -lt 13) {
+  throw 'Paired APK must satisfy the module minimum Core versionCode 13'
 }
 $apkCertificate = & $apksigner verify --print-certs $Core13Apk
 if ($LASTEXITCODE -ne 0) { throw 'Core13 APK signature is invalid' }
@@ -90,7 +95,7 @@ Invoke-Checked {
     -sigalg SHA256withRSA -digestalg SHA-256 $zip androiddebugkey
 }
 Invoke-Checked { & jarsigner -verify $zip }
-$zipCert = & keytool -J-Duser.language=en -printcert -jarfile $zip
+$zipCert = & keytool '-J-Duser.language=en' -printcert -jarfile $zip
 if ($LASTEXITCODE -ne 0) { throw 'RSS ZIP signer unreadable' }
 $zipDigest = [regex]::Match(($zipCert -join "`n"),
   'SHA256:\s*([0-9a-fA-F:]{95})').Groups[1].Value.Replace(':', '').ToLowerInvariant()
