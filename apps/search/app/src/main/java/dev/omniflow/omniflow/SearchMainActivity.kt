@@ -74,6 +74,7 @@ class SearchMainActivity : Activity() {
     private var preferencesLoaded = false
     private var configurationReady = false
     private var lastInputAtMs: Long? = null
+    private var lastTextChangedAtNs = 0L
     private val resultBinder = SearchFrameBatcher(
         { root.postOnAnimation(it) }, { root.removeCallbacks(it) })
     private val sourceBinder = SearchFrameBatcher(
@@ -155,6 +156,7 @@ class SearchMainActivity : Activity() {
         panel.input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                lastTextChangedAtNs = SystemClock.elapsedRealtimeNanos()
                 scheduleSearch(s?.toString().orEmpty())
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -236,6 +238,7 @@ class SearchMainActivity : Activity() {
         cancelSearch(); sourceBinder.cancel(); queryWorker.shutdownNow(); componentGlass.stop()
         panel.cancelIconLoads()
         configurationLoader.close(); personalLoader.close(); mergeWorker.close(); appShortcutLoader.close(); providers.close()
+        SearchQueryTelemetry.cancel()
         permissionMonitor.close()
         ui.removeCallbacksAndMessages(null)
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
@@ -475,6 +478,7 @@ class SearchMainActivity : Activity() {
         lastInputAtMs = inputAt
         if (panel.results.childCount == 0) panel.message("正在检索…")
         val generation = requestGeneration
+        SearchQueryTelemetry.begin(generation, raw.length, lastTextChangedAtNs)
         val signal = CancellationSignal()
         val queryScopes = appearance.scopes
         val aliases = sourceAliases()
@@ -486,7 +490,9 @@ class SearchMainActivity : Activity() {
         val task = Runnable {
             if (isFinishing || isDestroyed || requestGeneration != generation) return@Runnable
             try {
+                SearchQueryTelemetry.stage(generation, "query_enqueued")
                 active = queryWorker.submit {
+                    SearchQueryTelemetry.stage(generation, "worker_start")
                     val outcome = runCatching {
                         signal.throwIfCanceled()
                         val parsed = parseInput(raw, aliases, rules)
@@ -671,7 +677,7 @@ class SearchMainActivity : Activity() {
                                 currentStatic.failures > 0, issues.distinct(), windows,
                                 states.filterValues { it == SearchProviderCoordinator.State.PENDING }.keys.map(::providerLabel))
                         }
-                        QueryWork(assemble(null), slow, ::assemble)
+                        QueryWork(assemble(null), slow, ::assemble).also { SearchQueryTelemetry.stage(generation, "first_batch") }
                     }
                     if (signal.isCanceled || Thread.currentThread().isInterrupted) return@submit
                     ui.post {
@@ -742,6 +748,7 @@ class SearchMainActivity : Activity() {
 
     /** Permission may be revoked after a Provider completed or while its UI delivery was queued. */
     private fun presentBatch(raw: String, batch: QueryBatch) {
+        SearchQueryTelemetry.stage(requestGeneration, "presentation")
         val contacts = hasPermission(Manifest.permission.READ_CONTACTS) && batch.status?.contactsGranted == true
         val calendar = hasPermission(Manifest.permission.READ_CALENDAR) && batch.status?.calendarGranted == true
         val permitted = batch.items.filter { SearchResultAccess.permitted(it.kind, contacts, calendar) }
@@ -754,6 +761,12 @@ class SearchMainActivity : Activity() {
         lastPresented = PresentedResult(raw, safe)
         renderResults(raw, safe.parsed, safe.items, safe.status, safe.staticReadFailed,
             safe.issues, safe.windows, safe.pendingSources)
+        val generation = requestGeneration
+        SearchQueryTelemetry.watchFirstDraw(generation, root) {
+            if (currentResult(raw, generation)) resultCards.values.firstOrNull {
+                resultCardIsDisplayed(it.view) && it.view.isEnabled
+            }?.view else null
+        }
         reconcileInitialPermissionRead()
     }
 

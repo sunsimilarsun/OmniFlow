@@ -3,12 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val searchPerf = providers.gradleProperty("searchPerf").orNull == "true"
+
 android {
     namespace = "dev.omniflow.search"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.omniflow.search"
+        applicationId = if (searchPerf) "dev.omniflow.search.perftest" else "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
         versionCode = 36
@@ -34,6 +36,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    if (searchPerf) sourceSets.getByName("benchmark") {
+        java.srcDir("src/perftest/java")
+        manifest.srcFile("src/perftest/AndroidManifest.xml")
+    }
 }
 
 kotlin {
