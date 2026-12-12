@@ -2,6 +2,11 @@
   "schemaVersion": 1,
   "purpose": "Auditable exclusive production-source ownership. File ownership does not mean independent compilation or Split APK delivery.",
   "sources": {
+    "native/android/actions_zip/ActionsZipExecutor.kt": "actions",
+    "native/android/actions_zip/ActionsZipPolicy.kt": "actions",
+    "native/android/actions_zip/ActionsZipScreen.kt": "actions",
+    "native/android/actions_zip/ActionsZipStore.kt": "actions",
+    "native/android/actions_zip/HostedModuleEntry.kt": "actions",
     "lib/main_core.dart": "core",
     "lib/main.dart": "full_shell",
     "lib/src/actions/action_ai_planner.dart": "actions",

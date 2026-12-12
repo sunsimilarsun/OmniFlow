@@ -5,6 +5,7 @@ Requires local Flutter/Android SDK/JDK/AGP cache; NEVER invokes GitHub Actions.
 param(
   [Parameter(Mandatory)][string]$Output,
   [Parameter(Mandatory)][string]$CoreApk,
+  [Parameter(Mandatory)][string]$ExpectedCoreSha256,
   [Parameter(Mandatory)][string]$D8Jar,
   [string]$Python = 'python',
   [string]$FlutterSdk = 'D:\Android\Flutter\flutter-3.35.7',
@@ -35,6 +36,7 @@ function Invoke-Checked([scriptblock]$Work) {
   if ($LASTEXITCODE -ne 0) { throw "Build or verification failed (exit $LASTEXITCODE)" }
 }
 $CoreApk = (Resolve-Path -LiteralPath $CoreApk).Path
+if ((Get-FileHash -LiteralPath $CoreApk -Algorithm SHA256).Hash -ine $ExpectedCoreSha256) { throw 'Existing Core APK hash does not match pinned baseline' }
 $badging = & $aapt dump badging $CoreApk
 if ($LASTEXITCODE -ne 0) { throw 'Core APK badging failed' }
 $match = [regex]::Match(($badging -join [Environment]::NewLine),
@@ -87,6 +89,7 @@ Invoke-Checked {
 # Old ActionBridge is a Flutter-only bridge: it must NOT enter the signed ZIP.
 $featureSource = Join-Path $staged 'android/feature/src/main/kotlin'
 if (Test-Path -LiteralPath $featureSource) {
+  if (-not ([IO.Path]::GetFullPath($featureSource).StartsWith([IO.Path]::GetFullPath($staged) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) { throw 'Unsafe feature source path' }
   Remove-Item -LiteralPath $featureSource -Recurse -Force
 }
 $ownSource = Join-Path $featureSource 'dev/omniflow/actions'
@@ -156,9 +159,11 @@ $gitSha = (& git -C $root rev-parse HEAD 2>$null) -join ''
 $summary = [ordered]@{
   module = 'actions'; version = $ModuleVersion; minCoreVersionCode = 13
   coreApk = $CoreApk; coreVersionCode = [int64]$match.Groups[1].Value
+  coreApkSha256 = $ExpectedCoreSha256.ToLowerInvariant()
   signerSha256 = $zipDigest; zipSha256 = $sha; sourceCommit = $gitSha
-  core13Compatibility = 'static checker passed; device ART NOT RUN'
+  coreCompatibility = 'static checker passed; device ART NOT RUN'
   githubActions = 'NOT_RUN'; androidDevice = 'NOT_RUN'
+  signingPurpose = $(if ($UseDebugSigning) { 'local-test' } else { 'production' })
 }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'build-info.json') -Encoding UTF8
 Write-Host "Signed Actions ZIP: $zip"
