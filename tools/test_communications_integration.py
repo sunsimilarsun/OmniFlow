@@ -40,7 +40,7 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertIn('"getWorkspaceDestination"', main)
         self.assertIn('"openInfoHubFromNative"', main)
         self.assertIn("'getWorkspaceDestination'", flutter)
-        self.assertIn("initialRoute: initialInfoHub ? '/info' : '/'", flutter)
+        self.assertIn("initialRoute: initialMail ? '/mail' : initialInfoHub ? '/info' : '/'", flutter)
         self.assertIn("'/info': (_) => const InfoCardsPage()", flutter)
         self.assertIn("RSS 订阅与信息卡片", settings)
         for forbidden in ("FlutterEngine", "WebView(", "MediaOfflineDownloads",

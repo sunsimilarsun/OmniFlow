@@ -372,7 +372,7 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
   );
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5)
-    ..findProxy = (_) => 'DIRECT'
+    ..findProxy = (_) { return 'DIRECT'; }
     ..connectionFactory = (connectUri, proxyHost, proxyPort) {
       if (proxyHost != null || proxyPort != null ||
           connectUri.scheme != uri.scheme || connectUri.host != uri.host ||
