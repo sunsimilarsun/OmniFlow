@@ -383,6 +383,10 @@ class SearchProductActivity : Activity() {
             })
         }
         if (r != null) {
+            if (r.manualSearchPage) content.addView(style.button("配置搜索填词") {
+                sheet?.dismiss()
+                startActivity(SearchPageSetupActivity.intent(this, r.id))
+            })
             content.addView(style.button("编辑配置") { sheet?.dismiss(); edit(r) })
             for ((delta, label) in listOf(-1 to "向前移动", 1 to "向后移动")) {
                 val expected = snapshot?.rules.orEmpty()
@@ -467,7 +471,7 @@ class SearchProductActivity : Activity() {
     }
     private fun test(entry: SearchEntryPresentation.Row) {
         if (!entry.enabled || busy) { toast("入口已停用或正在保存"); return }
-        if (entry.rule?.let { it.acceptsQuery || it.needsShortcutInput } == true) {
+        if (entry.rule?.let { it.acceptsQuery || it.needsShortcutInput || it.usesSearchPageFill } == true) {
             val content = vertical(); val field = style.input("本次测试关键词", "")
             content.addView(field)
             content.addView(style.label("仅在点击后向该来源提交；系统接受请求不等于功能可用。", 11f, style.sub))

@@ -81,6 +81,7 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
                  root.findall("./application/activity")}
         self.assertEqual({name.rsplit(".", 1)[-1] for name in pages}, {
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchPageSetupActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
             "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",

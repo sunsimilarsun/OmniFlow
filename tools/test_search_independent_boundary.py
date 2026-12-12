@@ -44,6 +44,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchMainActivity",
             "dev.omniflow.omniflow.SearchSettingsActivity",
             "dev.omniflow.omniflow.SearchCatalogActivity",
+            "dev.omniflow.omniflow.SearchPageSetupActivity",
             "dev.omniflow.omniflow.SearchAccessActivity",
             "dev.omniflow.omniflow.SearchShortcutsActivity",
             "dev.omniflow.omniflow.SearchProductActivity",
@@ -58,15 +59,14 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchTextSelectionActivity"
         })
         services = {item.get(ns + "name"): item for item in application.findall("service")}
-        self.assertEqual(set(services), {
-            "dev.omniflow.omniflow.SearchVoiceInteractionService",
-            "dev.omniflow.omniflow.SearchVoiceSessionService",
-            "dev.omniflow.omniflow.SearchRecognitionService",
-        })
-        for name, item in services.items():
-            permission = ("android.permission.BIND_SPEECH_RECOGNITION"
-                if name.endswith("SearchRecognitionService") else "android.permission.BIND_VOICE_INTERACTION")
-            self.assertEqual(item.get(ns + "permission"), permission)
+        expected_permissions = {
+            "dev.omniflow.omniflow.SearchVoiceInteractionService": "android.permission.BIND_VOICE_INTERACTION",
+            "dev.omniflow.omniflow.SearchVoiceSessionService": "android.permission.BIND_VOICE_INTERACTION",
+            "dev.omniflow.omniflow.SearchRecognitionService": "android.permission.BIND_SPEECH_RECOGNITION",
+            "dev.omniflow.omniflow.MessagingSearchAccessibilityService": "android.permission.BIND_ACCESSIBILITY_SERVICE",
+        }
+        self.assertEqual({name: item.get(ns + "permission") for name, item in services.items()}, expected_permissions)
+        for item in services.values():
             self.assertEqual(item.get(ns + "exported"), "true")
         self.assertFalse(application.findall("provider"))
         self.assertFalse(application.findall("receiver"))

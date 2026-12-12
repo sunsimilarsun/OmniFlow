@@ -217,6 +217,7 @@ class SearchMainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        MessagingSearchAccessibilityService.cancelPending()
         resumedForInput = true
         observeDirectoryChanges()
         NativeShortcutSearch.invalidate()
@@ -1339,7 +1340,7 @@ class SearchMainActivity : Activity() {
                 if (hit.kind !in setOf("contact", "calendar")) rememberQuery(parsed.text)
                 val savedRef = if (hit.kind == "shortcut") savedSystemShortcuts["system:${hit.packageName}/${hit.shortcutId}"]
                     ?.takeIf { it.label == hit.title } else null
-                if (configured != null) openShortcut(configured, finishOnSuccess = true,
+            if (configured != null) openShortcut(configured, if (configured.usesSearchPageFill) parsed.text else "", finishOnSuccess = true,
                     currentQuery = { currentResult(raw, queryGeneration) })
                 else if (SearchPersonalPolicy.shortcutKind(hit.kind)) openVisibleShortcut(hit, savedRef,
                     currentQuery = { currentResult(raw, queryGeneration) })
@@ -1902,12 +1903,13 @@ class SearchMainActivity : Activity() {
                 if (rule.packageName != null) "app" else sourceGlyph(rule),
                 selected = false, showLabel = appearance.showSourceLabels,
                 onTap = {
-                    val query = if (rule.manualSearchPage) "" else panel.input.text.toString()
+                    val query = if (rule.manualSearchPage && !rule.usesSearchPageFill) "" else panel.input.text.toString()
                     executeRule(rule, query, directTarget = true)
                 },
                 onLongPress = { openSettings() },
                 bindIcon = { image -> loadSourceIcon(rule, image, epoch, source = true) },
-                manualSearchPage = rule.manualSearchPage)
+                manualSearchPage = rule.manualSearchPage &&
+                    (!rule.usesSearchPageFill || !MessagingSearchAccessibilityService.isConnected))
             panel.sources.addView(tile)
         })
         panel.finishSources { showDiagnostics() }

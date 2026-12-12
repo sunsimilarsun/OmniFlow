@@ -49,7 +49,8 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         self.assertIn('rule.actionType != "appSearch"', store)
         self.assertIn('rules.any { it.manualSearchPage } -> 4', store)
         self.assertIn('rules.any { it.advancedAction } -> 3', store)
-        self.assertIn('schemaVersion in 1..4', store)
+        self.assertIn('schemaVersion in 1..5', store)
+        self.assertIn('rules.any { it.searchPageFill != null } -> 5', store)
 
     def test_commits_retry_to_disk_and_corruption_never_silently_disappears(self):
         store = self.source("NativeRouteStore.kt")

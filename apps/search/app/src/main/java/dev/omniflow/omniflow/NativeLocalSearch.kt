@@ -810,7 +810,7 @@ object NativeLocalSearch {
         SearchSourcePolicy.isConfiguredShortcut(rule.actionType, rule.entryType)
 
     private fun configuredSubtitle(rule: NativeRouteStore.Rule): String =
-        (if (rule.manualSearchPage) "应用内搜索 · 手动输入" else "已配置入口") + " · " + rule.packageName.orEmpty()
+        (if (rule.manualSearchPage) rule.searchPageLabel else "已配置入口") + " · " + rule.packageName.orEmpty()
 
     internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item, query: String = ""): NativeRouteStore.Resolved {
         val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }

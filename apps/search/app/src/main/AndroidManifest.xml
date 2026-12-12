@@ -16,6 +16,7 @@
         <!-- These packages only enable validation of optional community candidates. -->
         <package android:name="com.eg.android.AlipayGphone" />
         <package android:name="com.tencent.mm" />
+        <package android:name="com.tencent.mobileqq" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -58,6 +59,19 @@
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <service android:name="dev.omniflow.omniflow.MessagingSearchAccessibilityService"
+            android:label="@string/messaging_search_fill_label"
+            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/messaging_search_fill" />
+        </service>
+
+        <activity android:name="dev.omniflow.omniflow.SearchPageSetupActivity"
+            android:exported="false" android:label="配置应用搜索框"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:taskAffinity="dev.omniflow.search.settings" android:windowSoftInputMode="adjustResize" />
         <activity android:name="dev.omniflow.omniflow.SearchAdvancedActionsActivity"
             android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:taskAffinity="dev.omniflow.search.settings" android:windowSoftInputMode="adjustResize" />

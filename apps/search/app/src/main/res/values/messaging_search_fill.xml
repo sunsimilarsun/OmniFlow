@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="messaging_search_fill_label">应用内搜索填词</string>
+    <string name="messaging_search_fill_description">点选已配置的应用内搜索时，服务在目标应用中查找搜索框，并在十秒内填入本次关键词。使用适配向导时，服务可在一分钟内识别你点选的控件。操作结束即停止监听。</string>
+</resources>

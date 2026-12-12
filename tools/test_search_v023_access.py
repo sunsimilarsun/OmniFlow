@@ -17,8 +17,17 @@ class SearchAccessSourceTest(unittest.TestCase):
 
     def test_manifest_service_permissions(self):
         services = ET.parse(APP / "AndroidManifest.xml").findall("application/service")
-        self.assertEqual(len(services), 3)
+        self.assertEqual(len(services), 4)
         for item in services:
+            if item.get(NS + "name") == "dev.omniflow.omniflow.MessagingSearchAccessibilityService":
+                self.assertEqual(item.get(NS + "permission"), "android.permission.BIND_ACCESSIBILITY_SERVICE")
+                metadata = item.find("meta-data")
+                self.assertEqual(metadata.get(NS + "resource"), "@xml/messaging_search_fill")
+                config = ET.parse(APP / "res/xml/messaging_search_fill.xml").getroot()
+                self.assertEqual(config.get(NS + "packageNames"), "dev.omniflow.search")
+                self.assertIsNone(config.get(NS + "accessibilityEventTypes"))
+                self.assertEqual(config.get(NS + "accessibilityFlags"), "flagReportViewIds")
+                continue
             expected = ("android.permission.BIND_SPEECH_RECOGNITION"
                 if item.get(NS + "name").endswith("RecognitionService")
                 else "android.permission.BIND_VOICE_INTERACTION")

@@ -14,7 +14,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Search-owned explicit dispatch. Never inject text or silently change the chosen app.
+/** Search-owned explicit dispatch, including user-initiated messaging search pages.
  * Success means Android accepted a handoff, not that the target performed a search. */
 object NativeRouteDispatch {
     /** Must be called on the UI thread. Shell cancellation polls the same UI-owned session guard. */
@@ -179,6 +179,11 @@ object NativeRouteDispatch {
         require(rule.enabled) { "应用搜索来源已停用" }
         val pkg = rule.packageName ?: throw IllegalArgumentException("目标应用包名为空")
         require(pkg != activity.packageName) { "应用搜索目标不能指向 Search 自身" }
+        rule.fillTarget?.let { target ->
+            require(currentSession()) { "搜索内容或页面已改变，请重新选择入口" }
+            MessagingSearchAccessibilityService.open(activity, target, route.query)
+            return
+        }
         val pm = activity.packageManager
         val standardQuery = rule.intentAction.ifBlank { Intent.ACTION_SEARCH } == Intent.ACTION_SEARCH &&
             rule.queryKey == SearchManager.QUERY
