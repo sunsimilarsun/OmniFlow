@@ -21,6 +21,11 @@ def native(name: str) -> str:
     return read("native/android/" + name + ".kt")
 
 
+def queue_target(service: str) -> str:
+    start = service.index("private fun selectQueueTarget")
+    return service[start:service.index("private fun ", start + 1)]
+
+
 def load_patch_module():
     path = ROOT / "scripts/patch_player_host.py"
     spec = importlib.util.spec_from_file_location("patch_player_host", path)
@@ -130,14 +135,14 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn('"title" to item.displayTitle()', service)
 
     def test_background_queue_reuses_existing_download_identity(self):
-        service = native("MediaPlaybackService")
-        start = service.index("private fun selectQueueTarget")
-        end = service.index("private fun configureSleep", start)
-        block = service[start:end]
+        block = queue_target(native("MediaPlaybackService"))
+        identity = "MediaOfflineDownloads.stableId(target.url, target.headers())"
         for token in (
-            "MediaOfflineDownloads.stableId(target.url)",
-            "MediaOfflineDownloads.reuseModeForState",
-            "ReuseMode.COMPLETED",
+            f"it.request.id == {identity}",
+            f"source.index.getDownload({identity})",
+            "MediaOfflineDownloads.reuseModeForState(task?.state)",
+            "val offline = reuse != MediaOfflineDownloads.ReuseMode.NONE",
+            "val strict = reuse == MediaOfflineDownloads.ReuseMode.COMPLETED",
             "cacheOnly = strict",
             "offline = offline",
         ):
@@ -148,8 +153,10 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         owner = native("PlaybackSessionOwner")
         service = native("MediaPlaybackService")
         activity = native("MediaPlayerActivity")
-        self.assertIn("fun stopSelection()", owner)
-        self.assertIn("player.clearMediaItems()", owner)
+        start = owner.index("fun stopSelection()")
+        clear = owner[start:owner.index("fun seek(", start)]
+        self.assertIn("selection = null", clear)
+        self.assertRegex(clear, r"engine\.playWhenReady = false\s+engine\.stop\(\)\s+engine\.clearMediaItems\(\)")
         self.assertIn("ACTION_STOP_SESSION", service)
         self.assertIn("owner.stopSelection()", service)
         self.assertIn('"停止播放会话" to {stopPlaybackSession()}', activity)
@@ -163,17 +170,31 @@ class MediaBackgroundSessionTests(unittest.TestCase):
             "MediaOfflineDownloads.enqueue(",
         ):
             self.assertNotIn(forbidden, stop)
+            self.assertNotIn(forbidden, clear)
 
     def test_process_restore_preserves_paused_intent(self):
         service = native("MediaPlaybackService")
         activity = native("MediaPlayerActivity")
         self.assertIn("wantsPlay: Boolean? = null", service)
         self.assertIn("wantsPlay ?: if (controller.mediaItemCount == 0)", service)
-        self.assertIn("source.getBoolean(STATE_WANTS, true)", activity)
         self.assertIn("coldProcessRestore = savedInstanceState != null", activity)
-        self.assertIn("if (coldProcessRestore) false", activity)
+        self.assertIn("retained?.owner == null && MediaPlaybackRuntime.currentItem() == null", activity)
+        # Even a paused prepare may start network reads. Cold restoration defers
+        # SELECT itself until Play, while a live session keeps its saved intent.
+        start = activity.index("if (coldProcessRestore)")
+        restore = activity[start:activity.index("loadPlaylist(", start)]
+        cold, live = restore.split("} else select(", 1)
+        self.assertIn("deferredRestore = requested", cold)
+        self.assertNotIn("select(", cold)
+        self.assertIn("source.getBoolean(STATE_WANTS, true)", live)
+        self.assertIn("putBoolean(STATE_WANTS,deferredRestore == null && s.wantsPlay)", activity)
+        start = activity.index('"play"->')
+        play = activity[start:activity.index('"back"->', start)]
+        self.assertIn("val restored = deferredRestore", play)
+        self.assertRegex(play, r"if \(restored != null\) \{\s+deferredRestore = null\s+select\(restored.item, .*wantsPlay = true,")
         self.assertIn("val canReuse = live?.id == initial.id", activity)
-        self.assertIn("owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)", activity)
+        self.assertIn("val playbackIntent = if (!item.isAudio() && !started && !actuallyPip()) false else wantsPlay", activity)
+        self.assertIn("owner.select(item, offline, strict, resumeAt, speed, playbackIntent, requestedPlaylistToken, freshNetwork)", activity)
 
     def test_playlist_selection_is_atomic_and_ui_restoration_read_only(self):
         service = native("MediaPlaybackService")
@@ -183,9 +204,14 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("if (!sameQueue) attachPlaylist(requestedToken)", service)
         self.assertIn("putString(MediaPlaybackService.ARG_PLAYLIST_TOKEN, playlistToken)", service)
         self.assertNotIn("owner.attachPlaylist(token)", activity)
-        self.assertIn("receipt.addListener(", activity)
-        self.assertIn("accepted = runCatching { receipt.get() }", activity)
-        self.assertIn("if (!accepted)", activity)
+        self.assertIn("private fun loadPlaylist(applyToSession: Boolean = false)", activity)
+        self.assertIn("if (applyToSession && token != null && found != null && selected != null)", activity)
+        start = activity.index("val receipt = owner.select(")
+        selection = activity[start:activity.index("fun resumeAt()", start)]
+        self.assertIn("receipt.addListener(", selection)
+        self.assertIn("ticket != selectionGeneration) return@addListener", selection)
+        rejected = selection.index("if (runCatching { receipt.get() }.getOrNull()?.resultCode != SessionResult.RESULT_SUCCESS)")
+        self.assertLess(selection.index("return@addListener", rejected), selection.index("current = item"))
 
     def test_controller_snapshot_does_not_override_preparing_and_errors(self):
         service = native("MediaPlaybackService")
@@ -211,7 +237,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         start = owner.index("override fun onPlayWhenReadyChanged")
         end = owner.index("override fun onPlayerError", start)
         listener = owner[start:end]
-        self.assertIn("if (!syncingTransport) this@PlaybackSessionOwner.wantsPlay = playWhenReady", listener)
+        self.assertRegex(listener, r"if \(!syncingTransport\) \{\s+this@PlaybackSessionOwner\.wantsPlay = playWhenReady")
         self.assertNotIn("!preparing", listener)
         self.assertIn("wantsPlay && !preparing && failure.isEmpty()", owner)
 
@@ -227,9 +253,11 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         command_start = service.index("if (customCommand.customAction == ACTION_STEP_QUEUE)")
         command_end = service.index("val handled = when (customCommand.customAction)", command_start)
         self.assertIn("return stepQueue(", service[command_start:command_end])
-        target = service[service.index("private fun selectQueueTarget"):service.index("private fun stopPlaybackSession")]
+        target = queue_target(service)
         self.assertIn("MediaOfflineDownloads.reuseModeForState", target)
-        self.assertIn("completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)", target)
+        self.assertIn("completeQueueResult(receipt, SessionError.ERROR_BAD_VALUE)", target)
+        success = target.index("completeQueueResult(receipt, SessionResult.RESULT_SUCCESS)")
+        self.assertLess(target.index("owner.select("), success)
 
     def test_destroyed_service_cannot_publish_stale_queue(self):
         service = native("MediaPlaybackService")
