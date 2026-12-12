@@ -13,6 +13,7 @@ import android.content.pm.ResolveInfo
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.TextView
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -119,6 +120,376 @@ class SearchStandardAppSearchFlowTest {
         actionsFinished()
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    private val unavailable = NativeRouteStore.Rule("lost", "示例书库", "lib", "", "specifiedApp",
+        actionType = "app_search", packageName = "org.example.absent", entryType = "public_intent",
+        intentAction = Intent.ACTION_SEARCH)
+    private val alternative = NativeRouteStore.defaults().first { it.id == "bing" }
+
+    private fun retryDialog(reason: String): AlertDialog {
+        val failure = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+        assertTrue(failure.isShowing)
+        val messages = texts(failure.window!!.decorView)
+        assertTrue("Expected '$reason' in $messages", messages.any { reason in it })
+        val button = failure.getButton(AlertDialog.BUTTON_POSITIVE)
+        assertEquals("改用其他来源", button.text.toString())
+        assertTrue(button.performClick())
+        shadowOf(Looper.getMainLooper()).idle()
+        return requireNotNull(ShadowAlertDialog.getLatestAlertDialog()).also {
+            assertTrue(it.isShowing)
+            assertNotSame(failure, it)
+        }
+    }
+
+    private fun assertRetry(activity: SearchMainActivity, panel: FloatingSearchPanel,
+                            dialog: AlertDialog, raw: String, payload: String) {
+        assertEquals(raw, panel.input.text.toString())
+        assertNull(shadowOf(activity).nextStartedActivity)
+        val list = dialog.listView
+        assertEquals(1, list.adapter.count)
+        assertEquals("Bing", list.adapter.getItem(0).toString())
+        select(dialog)
+        shadowOf(Looper.getMainLooper()).idle()
+        val launch = requireNotNull(shadowOf(activity).nextStartedActivity)
+        assertEquals(Intent.ACTION_VIEW, launch.action)
+        assertEquals("www.bing.com", launch.data?.host)
+        assertEquals(setOf("q"), launch.data?.queryParameterNames)
+        assertEquals(payload, launch.data?.getQueryParameter("q"))
+        assertFalse(texts(panel).any { "无法打开所选来源" in it })
+        assertEquals(raw, panel.input.text.toString())
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    private val pageOnly = NativeRouteStore.Rule("page", "Bing 搜索", "page", "", "specifiedApp",
+        actionType = "app_search", packageName = "org.example.books", targetClass = "org.example.books.Search",
+        entryType = "search_page")
+
+    @Test fun longerPageNameNeverDispatchesToShorterKeywordSourceOrTriggersFilling() {
+        val configured = pageOnly.copy(searchPageFill = SearchPageFillSpec())
+        NativeRouteStore.save(app, listOf(alternative, configured))
+        main { controller, panel ->
+            val raw = "@Bing 搜索 公园"
+            panel.input.setText(raw)
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertNoDispatch(controller.get())
+            assertEquals(raw, panel.input.text.toString())
+            assertRetry(controller.get(), panel, retryDialog("请点选"), raw, "公园")
+            assertEquals(listOf(alternative, configured), NativeRouteStore.loadAll(app))
+        }
+    }
+
+    @Test fun pageOnlyTargetsStayOutOfRetryAndExplicitManualDockStillOpensWithoutQuery() {
+        val fillPage = pageOnly.copy(id = "fill", name = "填词页", alias = "fill", searchPageFill = SearchPageFillSpec())
+        val rules = listOf(unavailable, alternative, pageOnly, fillPage)
+        NativeRouteStore.save(app, rules)
+        main { controller, panel ->
+            val raw = "@lib 纸飞机"
+            panel.input.setText(raw)
+            fun manualDock() = views(panel.sources).firstOrNull {
+                it.contentDescription?.toString() == "打开搜索页，Bing 搜索，在应用内输入关键词" && it.isEnabled
+            }
+            await("manual search page in dock") { manualDock() != null }
+            assertTrue(requireNotNull(manualDock()).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            val launched = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
+            assertEquals(Intent.ACTION_MAIN, launched.action)
+            assertEquals(ComponentName("org.example.books", "org.example.books.Search"), launched.component)
+            assertNull(launched.data)
+            assertNull(launched.extras)
+            assertEquals(raw, panel.input.text.toString())
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertRetry(controller.get(), panel, retryDialog(unavailable.name), raw, "纸飞机")
+            assertEquals(rules, NativeRouteStore.loadAll(app))
+        }
+    }
+
+    @Test fun renamingASelectedLongSourceDoesNotRedirectUneditedTextToTheShorterOne() {
+        val long = unavailable.copy(name = "Bing 搜索")
+        NativeRouteStore.save(app, listOf(alternative, long))
+        OmniUiPreferences.write(app, SearchUiPreferences(defaultRuleId = long.id))
+        main { controller, panel ->
+            val raw = "@Bing 搜索 公园"
+            panel.input.setText(raw)
+            controller.pause()
+            val renamed = long.copy(name = "馆藏")
+            NativeRouteStore.save(app, listOf(alternative, renamed))
+            controller.resume()
+            await("renamed source in dock") { views(panel.sources).any {
+                it.contentDescription?.toString() == "立即使用 馆藏 搜索" && it.isEnabled
+            } }
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertNoDispatch(controller.get())
+            assertEquals(raw, panel.input.text.toString())
+            assertRetry(controller.get(), panel, retryDialog("已变化"), raw, "公园")
+            assertEquals(renamed.id, OmniUiPreferences.read(app).defaultRuleId)
+            assertEquals(listOf(alternative, renamed), NativeRouteStore.loadAll(app))
+        }
+    }
+
+    @Test fun disabledLongerNameNeverFallsThroughToAnEnabledPrefix() {
+        val short = alternative.copy(name = "地图", alias = "maps")
+        val disabled = unavailable.copy(name = "地图 搜索", enabled = false)
+        NativeRouteStore.save(app, listOf(short, disabled))
+        main { controller, panel ->
+            val raw = "@地图 搜索 公园"
+            panel.input.setText(raw)
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertNull("Disabled longer name must not dispatch to 地图", shadowOf(controller.get()).nextStartedActivity)
+            assertEquals(raw, panel.input.text.toString())
+            val failure = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(texts(failure.window!!.decorView).any { "地图 搜索" in it && "已停用" in it })
+            failure.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(failure.isShowing)
+            assertEquals(raw, panel.input.text.toString())
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+        }
+    }
+
+    @Test fun disablingTheDisplayedTargetBeforeSubmitDoesNotDispatchTheStaleRule() {
+        val first = alternative.copy(name = "地图", alias = "map")
+        val second = NativeRouteStore.defaults().first { it.id == "google" }
+        NativeRouteStore.save(app, listOf(first, second))
+        main { controller, panel ->
+            val raw = "@地图 公园"
+            panel.input.setText(raw)
+            NativeRouteStore.save(app, listOf(first.copy(enabled = false), second))
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertNoDispatch(controller.get())
+            assertEquals(raw, panel.input.text.toString())
+            assertTrue(texts(panel).any { "来源已变化" in it })
+            await("disabled target after source refresh") { texts(panel).any { "已停用" in it } }
+            assertTrue(texts(panel).any { "来源已变化" in it })
+            panel.input.setText("新关键词")
+            assertFalse(texts(panel).any { "来源已变化" in it })
+            assertNoDispatch(controller.get())
+        }
+    }
+
+    @Test fun anAliasRemovedInSettingsRemainsBlockedAcrossActivityRecreation() {
+        NativeRouteStore.save(app, listOf(unavailable, alternative))
+        main { controller, panel ->
+            val raw = "lib 公园"
+            panel.input.setText(raw)
+            controller.pause()
+            NativeRouteStore.save(app, listOf(alternative))
+            controller.resume()
+            await("removed alias") { texts(panel.results).any { "已移除" in it } }
+            controller.recreate()
+            val restored = views(controller.get().window.decorView).filterIsInstance<FloatingSearchPanel>().single()
+            await("removed alias after recreation") { texts(restored.results).any { "已移除" in it } }
+            assertEquals(raw, restored.input.text.toString())
+            restored.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertNoDispatch(controller.get())
+            assertRetry(controller.get(), restored, retryDialog("已移除"), raw, "公园")
+        }
+    }
+
+    @Test fun removingALongNamedTargetInSettingsDoesNotReinterpretTheRetainedInput() {
+        val short = alternative.copy(name = "地图", alias = "map")
+        val long = unavailable.copy(name = "地图 搜索")
+        NativeRouteStore.save(app, listOf(short, long))
+        OmniUiPreferences.write(app, SearchUiPreferences(defaultRuleId = long.id))
+        main { controller, panel ->
+            val raw = "@地图 搜索 公园"
+            panel.input.setText(raw)
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            val failure = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(failure.getButton(AlertDialog.BUTTON_NEUTRAL).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            val navigation = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
+            assertEquals("sources", navigation.getStringExtra("page"))
+            controller.pause()
+            NativeRouteStore.save(app, listOf(short))
+            controller.resume()
+            await("settings change loaded") {
+                texts(panel.results).isNotEmpty() && texts(panel.results).none { "正在读取" in it || "正在检索" in it }
+            }
+            assertEquals(raw, panel.input.text.toString())
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertNoDispatch(controller.get())
+            assertNull(action(panel, "使用 地图 搜索"))
+            val picker = retryDialog("已移除")
+            assertEquals(1, picker.listView.adapter.count)
+            assertEquals("地图", picker.listView.adapter.getItem(0))
+            select(picker)
+            shadowOf(Looper.getMainLooper()).idle()
+            val explicit = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
+            assertEquals("公园", explicit.data?.getQueryParameter("q"))
+            assertEquals(raw, panel.input.text.toString())
+            assertEquals(long.id, OmniUiPreferences.read(app).defaultRuleId)
+            panel.input.setText("@地图 新词")
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            val edited = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
+            assertEquals("新词", edited.data?.getQueryParameter("q"))
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+        }
+    }
+
+    @Test fun disabledAliasIsNotExecutableAndMissingPayloadDoesNotOfferRetry() {
+        NativeRouteStore.save(app, listOf(unavailable.copy(enabled = false), alternative))
+        main { controller, panel ->
+            panel.input.setText("@lib")
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertTrue(texts(panel).any { "已停用" in it })
+            assertFalse(ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true)
+            assertNoDispatch(controller.get())
+            val raw = "@lib 纸飞机"
+            panel.input.setText(raw)
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            assertRetry(controller.get(), panel, retryDialog("已停用"), raw, "纸飞机")
+        }
+    }
+
+    @Test fun twoEnabledLongNamesRequireAnExplicitChoiceAndCancelSendsNothing() {
+        val left = alternative.copy(name = "地图 搜索", alias = "left")
+        val right = NativeRouteStore.defaults().first { it.id == "google" }.copy(name = left.name, alias = "right")
+        val short = alternative.copy(id = "short", name = "地图", alias = "map")
+        val disabled = alternative.copy(id = "off", name = "已停用", alias = "off", enabled = false)
+        NativeRouteStore.save(app, listOf(short, left, right, disabled))
+        OmniUiPreferences.write(app, SearchUiPreferences(defaultRuleId = short.id))
+        main { controller, panel ->
+            val raw = "@地图 搜索 公园"
+            panel.input.setText(raw)
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            val failure = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(texts(failure.window!!.decorView).any { it.endsWith("\n公园") })
+            val picker = retryDialog("名称不唯一")
+            val options = picker.listView.adapter
+            assertEquals(listOf("地图", "地图 搜索 · @left", "地图 搜索 · @right"),
+                (0 until options.count).map { options.getItem(it).toString() })
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+            assertTrue(picker.getButton(AlertDialog.BUTTON_NEGATIVE).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(picker.isShowing)
+            select(picker)
+            assertNoDispatch(controller.get())
+            assertEquals(raw, panel.input.text.toString())
+            assertEquals(short.id, OmniUiPreferences.read(app).defaultRuleId)
+        }
+    }
+
+    @Test fun leftIconWithAMissingDefaultRetriesOnlyOnceAndKeepsTheWholeText() {
+        NativeRouteStore.save(app, listOf(alternative))
+        OmniUiPreferences.write(app, SearchUiPreferences(defaultRuleId = "removed"))
+        main { controller, panel ->
+            val raw = "@removed 全文"
+            panel.input.setText(raw)
+            assertTrue(panel.selectedIconView.performClick())
+            assertRetry(controller.get(), panel, retryDialog("默认搜索来源不可用"), raw, raw)
+            assertEquals("removed", OmniUiPreferences.read(app).defaultRuleId)
+        }
+    }
+
+    @Test fun namedAppFailureOffersOnlySearchRulesAndRetriesThePayloadWithoutChangingDefault() {
+        val rules = listOf(unavailable, alternative, unavailable.copy(id = "disabled", alias = "ds", enabled = false),
+            unavailable.copy(id = "open", alias = "open", entryType = "open_only", intentAction = ""))
+        NativeRouteStore.save(app, rules)
+        OmniUiPreferences.write(app, SearchUiPreferences(defaultRuleId = unavailable.id))
+        main { controller, panel ->
+            val payload = "lib 蓝色纸飞机 A+B & 50%#? 🌟"
+            for (prefix in listOf("@示例书库", "@lib", "lib")) {
+                val raw = "$prefix   $payload"
+                panel.input.setText(raw)
+                panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+                val dialog = retryDialog(unavailable.name)
+                assertRetry(controller.get(), panel, dialog, raw, payload)
+                assertEquals(unavailable.id, OmniUiPreferences.read(app).defaultRuleId)
+                assertEquals(rules, NativeRouteStore.loadAll(app))
+            }
+        }
+    }
+
+    @Test fun explicitDockFailureKeepsTheLiteralAtPrefixWhenManuallyRetried() {
+        NativeRouteStore.save(app, listOf(unavailable, alternative))
+        main { controller, panel ->
+            val raw = "@bing 原文 & 关键词"
+            panel.input.setText(raw)
+            fun dock() = views(panel.sources).firstOrNull {
+                it.contentDescription?.toString() == "立即使用 示例书库 搜索" && it.isEnabled
+            }
+            await("source dock") { dock() != null }
+            assertTrue(requireNotNull(dock()).performClick())
+            assertRetry(controller.get(), panel, retryDialog(unavailable.name), raw, raw)
+        }
+    }
+
+    @Test fun staleRetryIsInertAfterTextChangePauseOrSourceReplacement() {
+        NativeRouteStore.save(app, listOf(unavailable, alternative))
+        main { controller, panel ->
+            val activity = controller.get()
+            fun failOnce(): AlertDialog {
+                panel.input.setText("@lib 公园")
+                panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+                return retryDialog(unavailable.name)
+            }
+            val edited = failOnce()
+            panel.input.setText("书店")
+            assertFalse(edited.isShowing)
+            select(edited)
+            assertNoDispatch(activity)
+            val replaced = failOnce()
+            NativeRouteStore.save(app, listOf(unavailable, alternative.copy(urlTemplate = "https://example.org/?q={query}")))
+            select(replaced)
+            assertNoDispatch(activity)
+            assertEquals("@lib 公园", panel.input.text.toString())
+            panel.input.setText("")
+            await("source configuration refreshed") { action(panel, "来源与快捷入口") != null }
+            val paused = failOnce()
+            controller.pause()
+            assertFalse(paused.isShowing)
+            select(paused)
+            assertNoDispatch(activity)
+            controller.resume()
+        }
+    }
+
+    @Test fun noAlternativeShowsRecoveryWithoutOfferingAnUnusableAction() {
+        NativeRouteStore.save(app, listOf(unavailable))
+        main { controller, panel ->
+            panel.input.setText("@lib 原文")
+            panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            val dialog = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(texts(dialog.window!!.decorView).any { "没有其他已启用的搜索来源" in it })
+            assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isShown)
+            assertEquals("管理来源", dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text.toString())
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+            assertTrue(dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            val navigation = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
+            assertEquals(SearchProductActivity::class.java.name, navigation.component?.className)
+            assertEquals(setOf("page"), navigation.extras?.keySet())
+            assertEquals("sources", navigation.getStringExtra("page"))
+            assertEquals("@lib 原文", panel.input.text.toString())
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+        }
+    }
+
+    @Test fun missingDefaultAndUnknownAliasRequireManualChoiceAndKeepInput() {
+        NativeRouteStore.save(app, listOf(alternative))
+        OmniUiPreferences.write(app, SearchUiPreferences(defaultRuleId = "removed"))
+        main { controller, panel ->
+            for ((raw, reason) in listOf("公园" to "默认搜索来源不可用", "@missing 公园" to "来源不存在")) {
+                panel.input.setText(raw)
+                panel.input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+                assertRetry(controller.get(), panel, retryDialog(reason), raw, "公园")
+                assertEquals("removed", OmniUiPreferences.read(app).defaultRuleId)
+            }
+        }
+    }
+
+    @Test fun withdrawnPublicReceiverCanOnlyRetryAfterExplicitChoice() {
+        NativeRouteStore.save(app, listOf(alternative))
+        main { controller, panel ->
+            val query = "蓝色纸飞机"
+            panel.input.setText(query)
+            select(chooseDialog(panel))
+            actionsFinished()
+            fixture.permission = Manifest.permission.READ_CONTACTS
+            shadowOf(Looper.getMainLooper()).idle()
+            assertRetry(controller.get(), panel, retryDialog("地图内搜"), query, query)
+        }
     }
 
     @Test fun slowDiscoveryDoesNotBlockLocalAppsAndOnlyExplicitChoiceSendsTheCurrentQuery() {

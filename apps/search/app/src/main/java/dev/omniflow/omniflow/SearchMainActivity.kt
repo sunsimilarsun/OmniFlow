@@ -65,6 +65,7 @@ class SearchMainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var panel: FloatingSearchPanel
     private var sourceRules = emptyList<NativeRouteStore.Rule>()
+    private var revokedSource: SearchQueryParser.Parsed? = null
     private var savedSystemShortcuts = emptyMap<String, NativeSystemShortcutStore.Ref>()
     private val savingSystemShortcuts = mutableSetOf<String>()
     private var appChoices = emptyMap<String, SearchPersonalPolicy.AppChoice>()
@@ -131,7 +132,8 @@ class SearchMainActivity : Activity() {
     private var launchKeyboardPending = false
     private var keyboardAttemptsRemaining = 0
     private val showLaunchKeyboard = Runnable { showPendingLaunchKeyboard() }
-    private data class ConfigurationSearchState(val query: String, val scope: String, val scrolls: Map<String, Int>)
+    private data class ConfigurationSearchState(val query: String, val scope: String, val scrolls: Map<String, Int>,
+                                                val priorSource: SearchQueryParser.Parsed?)
     private data class PresentedResult(val raw: String, val batch: QueryBatch)
     private var lastPresented: PresentedResult? = null
     private var scrollQuery = ""
@@ -172,10 +174,9 @@ class SearchMainActivity : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        root = FrameLayout(this)
+        applyBackdrop(OmniPalette.current(this))
         panel = FloatingSearchPanel(this, { finish() }, { executeDefault() },
             { openSettings() }, { showMessage("AI 接口尚未接入") })
         panel.setAiVisible(false)
@@ -196,6 +197,7 @@ class SearchMainActivity : Activity() {
         panel.input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                revokedSource = null
                 lastTextChangedAtNs = SystemClock.elapsedRealtimeNanos()
                 scheduleSearch(s?.toString().orEmpty())
             }
@@ -280,7 +282,7 @@ class SearchMainActivity : Activity() {
     }
     @Suppress("DEPRECATION")
     override fun onRetainNonConfigurationInstance(): Any? = if (this::panel.isInitialized)
-        ConfigurationSearchState(panel.input.text.toString(), resultScope, scopeScrolls.toMap()) else null
+        ConfigurationSearchState(panel.input.text.toString(), resultScope, scopeScrolls.toMap(), typedSource()) else null
     override fun onDestroy() {
         quickActionLoader.close(); quickActionOpener.close()
         launchKeyboardPending = false
@@ -316,6 +318,7 @@ class SearchMainActivity : Activity() {
         resultScope = state.scope.takeIf(SearchResultScope::valid) ?: SearchResultScope.ALL
         panel.setResultScope(resultScope, ::selectResultScope)
         panel.input.setText(state.query); panel.input.setSelection(state.query.length)
+        revokedSource = state.priorSource
         panel.input.requestFocus()
     }
     private fun selectResultScope(selected: String) {
@@ -451,6 +454,12 @@ class SearchMainActivity : Activity() {
                 if (!resumedForInput || isFinishing || isDestroyed || loadGeneration != loadId) return@post
                 loading = false
                 result.onSuccess { loaded ->
+                    if (sourceRules !== loaded.rules) {
+                        revokedSource = typedSource()?.takeUnless { old ->
+                            // The same rule ID may have been renamed or its alias reassigned.
+                            old == typedSourceIn(loaded.rules)
+                        }
+                    }
                     configurationReady = true; sourceRules = loaded.rules
                     savedSystemShortcuts = loaded.shortcuts.getOrDefault(emptyList()).associateBy { it.key }
                     appChoicesReady = loaded.choices.isSuccess
@@ -610,6 +619,7 @@ class SearchMainActivity : Activity() {
         val queryScopes = appearance.scopes
         val aliases = sourceAliases()
         val rules = sourceRules
+        val revoked = revokedSource
         val selectedApps = appChoices
         val choicesReady = appChoicesReady
         val directoryToken = NativeLocalSearch.appDirectoryToken(applicationContext)
@@ -623,7 +633,7 @@ class SearchMainActivity : Activity() {
                     SearchQueryTelemetry.stage(generation, "worker_start")
                     val outcome = runCatching {
                         signal.throwIfCanceled()
-                        val parsed = parseInput(raw, aliases, rules)
+                        val parsed = revoked ?: parseInput(raw, aliases, rules)
                         if (parsed.error != null && parsed.kind == SearchQueryParser.Kind.TEXT &&
                             SearchTextUrls.extract(raw).isNotEmpty()) {
                             // Long prose or unmatched phrase quotes can still contain a useful URL.
@@ -1079,15 +1089,28 @@ class SearchMainActivity : Activity() {
                 .distinctBy { it.packageName to it.className }.take(120))
     }
 
-    private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
+    /** Keep only the identity and payload in memory across settings. A deleted long name or
+     * alias must not cause unchanged input to be reinterpreted as a shorter name or a default. */
+    private fun typedSource(): SearchQueryParser.Parsed? = revokedSource ?: typedSourceIn(sourceRules)
+
+    private fun typedSourceIn(rules: List<NativeRouteStore.Rule>): SearchQueryParser.Parsed? {
+        if (rules.isEmpty() || panel.input.text.isNullOrBlank()) return null
+        val parsed = parseInput(panel.input.text.toString(), sourceAliases(rules), rules)
+        if (rules.none { it.id == parsed.sourceId && it.canShowInDock }) return null
+        return SearchQueryParser.Parsed(SearchQueryParser.Kind.SOURCE_SELECT, parsed.text, sourceId = parsed.sourceId)
+    }
+
+    private fun sourceAliases(rules: List<NativeRouteStore.Rule> = sourceRules): Map<String, String> = rules.asSequence()
         .filter { it.enabled && it.alias.isNotBlank() }.associate { it.alias to it.id }
 
     private fun parseInput(raw: String, aliases: Map<String, String>, rules: List<NativeRouteStore.Rule>): SearchQueryParser.Parsed {
         if (raw.trimStart().startsWith("@")) {
-            val names = rules.asSequence().filter { it.enabled && it.acceptsQuery }.flatMap { rule ->
+            // A disabled or page-only target reserves its full name without authorizing a launch.
+            val names = rules.asSequence().filter { it.canShowInDock }.flatMap { rule ->
                 sequenceOf(rule.name.trim() to rule.id, rule.alias to rule.id)
             }
-            return SearchQueryParser.parseNamed(raw, names)
+            val active = rules.filter { it.enabled && it.acceptsQuery }.mapTo(hashSetOf()) { it.id }
+            return SearchQueryParser.parseNamed(raw, names, active::contains)
         }
         return SearchQueryParser.parse(raw, aliases, NativeSearchUtilities::looksLikeCalculation)
     }
@@ -1133,7 +1156,7 @@ class SearchMainActivity : Activity() {
         if (shortcut != null || parsed.kind in setOf(SearchQueryParser.Kind.URL, SearchQueryParser.Kind.SOURCE_SELECT)) {
             discardResultCards()
             resultIconJobs.forEach { it.cancel(true) }; resultIconJobs.clear()
-            panel.clearResults()
+            panel.clearResults(sameInput = true)
             setResultsEnabled(true)
         }
         if (shortcut != null) {
@@ -1150,8 +1173,12 @@ class SearchMainActivity : Activity() {
         }
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
-            panel.message(if (target != null) "请输入要用 ${target.name} 搜索的关键词"
-                else "请使用唯一的来源名称或别名，例如 @百度 关键词")
+            panel.message(when {
+                parsed.sourceId == null -> "请使用唯一的来源名称或别名，例如 @百度 关键词"
+                target == null || !target.enabled || !target.acceptsQuery || parsed === revokedSource ->
+                    unavailableSource(parsed.sourceId)
+                else -> "请输入要用 ${target.name} 搜索的关键词"
+            })
             restoreScopeScroll(presentation)
             return
         }
@@ -1444,7 +1471,7 @@ class SearchMainActivity : Activity() {
             "使用 " + chosen.name + " 搜索", parsed.text, "search") {
                 if (currentResult(raw, queryGeneration)) executeRule(chosen, parsed.text, directTarget = true)
             })
-        else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
+        else panel.message(unavailableSource(parsed.sourceId) + "，可按搜索键重新选择来源")
     }
 
     /** Standard endpoints are destinations to choose, never keyword-matched local content. */
@@ -1485,12 +1512,16 @@ class SearchMainActivity : Activity() {
                                     showInDock = false)
                                 val route = NativeRouteStore.resolve(parsed.text, rule, listOf(rule), honorAlias = false)
                                 NativeRouteDispatch.executeInSession(this, route, current) { error("公开搜索不能切换浏览器") }
-                            }.onFailure { showMessage("无法打开此应用搜索：" + (it.message ?: "入口不可用")) }
-                        }, failed = { showMessage(it.message ?: "应用搜索入口未能核验，未发送关键词") })
+                            }.onFailure {
+                                offerSourceRetry(parsed.text, "无法打开此应用搜索「${endpoint.label}」：" + searchFailure(it),
+                                    failedPackage = endpoint.packageName)
+                            }
+                        }, failed = {
+                            offerSourceRetry(parsed.text, it.message ?: "应用搜索入口未能核验，未发送关键词",
+                                failedPackage = endpoint.packageName)
+                        })
                 }.setNegativeButton("取消", null).create()
-            trackTransientDialog(dialog) { if (appSearchDialog === dialog) appSearchDialog = null }
-            appSearchDialog = dialog
-            dialog.show()
+            showQueryDialog(dialog)
         })
     }
 
@@ -1586,8 +1617,12 @@ class SearchMainActivity : Activity() {
         // No invented usage history, contacts or 'frequent apps' copied from the HTML demo.
     }
 
+    // Only the existing plain alias syntax can invoke a configured shortcut. An inert @page
+    // preview may also have a source ID, but must never start a page or a fill request.
     private fun shortcutFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
-        parsed.sourceId?.let { id -> sourceRules.firstOrNull { it.id == id && it.enabled && NativeLocalSearch.isConfiguredShortcut(it) } }
+        parsed.sourceId?.takeIf { parsed.alias != null }?.let { id ->
+            sourceRules.firstOrNull { it.id == id && it.enabled && NativeLocalSearch.isConfiguredShortcut(it) }
+        }
 
     private fun showAppShortcuts(hit: NativeLocalSearch.Item, raw: String, generation: Long) {
         val owner = hit.packageName ?: return
@@ -1683,13 +1718,83 @@ class SearchMainActivity : Activity() {
             }, failed = { showMessage(it.message ?: "隐藏状态未能核验，未启动入口") })
     }
 
+    private fun showQueryDialog(dialog: AlertDialog) {
+        trackTransientDialog(dialog) { if (appSearchDialog === dialog) appSearchDialog = null }
+        appSearchDialog = dialog
+        dialog.show()
+    }
+
+    private fun unavailableSource(id: String?): String {
+        if (id == null) return "默认搜索来源不可用"
+        val rule = sourceRules.firstOrNull { it.id == id } ?: return "指定来源已移除"
+        return when {
+            !rule.enabled -> "指定来源「${rule.name}」已停用"
+            rule.manualSearchPage -> "「${rule.name}」需要单独打开，请点选应用内搜索页"
+            rule.acceptsQuery -> "指定来源的名称或别名已变化，请重新选择"
+            else -> "「${rule.name}」不支持关键词搜索"
+        }
+    }
+
+    private fun searchFailure(error: Throwable): String = when (error) {
+        is android.content.ActivityNotFoundException, is PackageManager.NameNotFoundException -> "找不到可用的目标应用或搜索入口"
+        is SecurityException -> "当前无权打开此入口"
+        is IllegalArgumentException -> when (error.message) {
+            "未发现可处理该公开搜索接口的应用", "搜索入口未公开、已停用或当前无权访问",
+            "目标搜索页面未公开、已停用或无权访问", "应用已撤销公开搜索声明，请重新搜索",
+            "生成的应用搜索地址过长", "生成的 URL 过长" -> error.message.orEmpty()
+            else -> "搜索入口或地址无效，请检查来源设置"
+        }
+        else -> "目标应用或搜索入口暂时不可用"
+    }
+
+    /** Retry uses the already-parsed payload once. It never writes the default or reinterprets aliases. */
+    private fun offerSourceRetry(input: String, reason: String, failedId: String? = null, failedPackage: String? = null) {
+        panel.notice(reason, untilEdited = true)
+        val query = input.trim()
+        if (!resumedForInput || loading || !configurationReady || isFinishing || isDestroyed ||
+            query.length !in 1..4096 || '\u0000' in query) return
+        val raw = panel.input.text.toString()
+        val generation = requestGeneration
+        val session = sessionGeneration
+        val choices = sourceRules.filter {
+            it.enabled && it.acceptsQuery && it.id != failedId &&
+                (failedPackage == null || it.packageName != failedPackage) &&
+                (it.packageName == null || SearchPersonalPolicy.visible(appChoices[it.packageName], "app", appChoicesReady))
+        }
+        fun current(dialog: android.content.DialogInterface) =
+            dialog === appSearchDialog && appSearchDialog?.isShowing == true &&
+                session == sessionGeneration && currentResult(raw, generation)
+
+        val hint = if (choices.isEmpty()) "没有其他已启用的搜索来源，可返回编辑或管理来源。"
+            else "输入已保留，未自动切换来源。\n\n本次关键词\n$query"
+        val failure = AlertDialog.Builder(this).setTitle("搜索未执行").setMessage("$reason\n\n$hint")
+            .setNegativeButton("返回编辑", null)
+            .setNeutralButton("管理来源") { dialog, _ -> if (current(dialog)) openSettings() }
+        if (choices.isNotEmpty()) failure.setPositiveButton("改用其他来源") { dialog, _ ->
+            if (!current(dialog)) return@setPositiveButton
+            val counts = choices.groupingBy { it.name }.eachCount()
+            val labels = choices.map { rule ->
+                if (counts[rule.name] == 1) rule.name
+                else rule.name + " · " + if (rule.alias.isBlank()) rule.id else "@" + rule.alias
+            }.toTypedArray()
+            val picker = AlertDialog.Builder(this).setTitle("仅本次搜索，默认来源不变")
+                .setItems(labels) { list, index ->
+                    if (!current(list)) return@setItems
+                    val selected = choices.getOrNull(index) ?: return@setItems
+                    executeRule(selected, query, directTarget = true)
+                }.setNegativeButton("取消", null).create()
+            showQueryDialog(picker)
+        }
+        showQueryDialog(failure.create())
+    }
+
     private fun submitSearch() {
         val input = panel.input.text.toString().trim()
         if (input.isEmpty()) {
             showMessage("请输入关键词")
             return
         }
-        val parsed = parseInput(input, sourceAliases(), sourceRules)
+        val parsed = revokedSource ?: parseInput(input, sourceAliases(), sourceRules)
         // Phrase/token limits govern local retrieval, not an explicit external search.
         // Ambiguous source identities and invalid external text must still stop dispatch.
         if (parsed.error != null && (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT ||
@@ -1699,16 +1804,20 @@ class SearchMainActivity : Activity() {
             return
         }
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
-            panel.clearResults()
-            panel.message(if (parsed.sourceId == null) "来源不存在或名称不唯一，请检查 @名称 或使用唯一别名"
-                else "请在来源名称或别名后输入关键词")
+            val reason = when {
+                parsed.sourceId == null -> "来源不存在或名称不唯一，请检查 @名称 或使用唯一别名"
+                parsed === revokedSource || targetFor(parsed) == null -> unavailableSource(parsed.sourceId)
+                else -> "请在来源名称或别名后输入关键词"
+            }
+            if (parsed.text.isNotBlank()) offerSourceRetry(parsed.text, reason, parsed.sourceId)
+            else { panel.clearResults(); panel.message(reason) }
             return
         }
         if (parsed.kind == SearchQueryParser.Kind.FORMULA) {
             scheduleSearch(input); return
         }
         val chosen = targetFor(parsed)
-        if (chosen == null) showMessage("默认搜索来源不可用；请打开统一来源管理")
+        if (chosen == null) offerSourceRetry(parsed.text, unavailableSource(parsed.sourceId), parsed.sourceId)
         else executeRule(chosen, parsed.text, directTarget = true)
     }
 
@@ -1731,8 +1840,8 @@ class SearchMainActivity : Activity() {
             SearchCompactPolicy.LeftAction.LOADING -> showMessage("正在读取或保存搜索配置…")
             SearchCompactPolicy.LeftAction.UNAVAILABLE -> showMessage("搜索配置尚不可用；请从菜单打开设置检查")
             SearchCompactPolicy.LeftAction.CHOOSE -> {
-                if (rule == null && text.isNotBlank()) showMessage("默认来源不可用；选择后请再次点击搜索")
-                showDefaultSourcePicker()
+                if (rule == null && text.isNotBlank()) offerSourceRetry(text, unavailableSource(null))
+                else showDefaultSourcePicker()
             }
             SearchCompactPolicy.LeftAction.SEARCH -> executeRule(requireNotNull(rule), text, directTarget = true)
         }
@@ -1844,12 +1953,19 @@ class SearchMainActivity : Activity() {
         if (sourceRules.none { it == rule && it.enabled }) {
             showMessage("来源已改变或停用，请重新选择；未切换目标"); return
         }
+        // The selected rule can be revoked after a row or dialog was displayed.
+        if (NativeRouteStore.peekCached() != sourceRules) {
+            loadSettingsAndSources()
+            panel.notice("来源已变化，请重新选择", untilEdited = true)
+            return
+        }
         if (rule.acceptsQuery && input.isBlank()) {
             panel.input.requestFocus()
             showMessage("请先输入要搜索的关键词")
             return
         }
         if (input.length > 8192 || '\u0000' in input) { showMessage("查询过长或含无效字符"); return }
+        if (rule.acceptsQuery && input.trim().length > 4096) { showMessage("查询过长，请缩短后重试"); return }
         // Explicit Dock/default dispatch keeps raw text; local tokenization does not rewrite or block it.
         try {
             val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = !directTarget)
@@ -1867,8 +1983,9 @@ class SearchMainActivity : Activity() {
             }
             if (!fallbackPresented && rule.acceptsQuery) rememberQuery(input)
         } catch (error: Exception) {
-            showMessage("无法打开所选来源：" + (error.message ?: "目标不可用") +
-                "；没有自动切换目标")
+            val reason = "无法打开所选来源「${rule.name}」：" + searchFailure(error)
+            if (rule.acceptsQuery) offerSourceRetry(input, reason, rule.id, rule.packageName)
+            else showMessage(reason)
         }
     }
 
@@ -2114,6 +2231,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun rememberQuery(query: String) {
+        panel.clearInputNotice()
         val ticket = historyTicket ?: return
         if (!SearchPersonalPolicy.canRemember(query)) return
         val app = applicationContext
@@ -2137,7 +2255,8 @@ class SearchMainActivity : Activity() {
             .setMessage("包名：" + packageName + "\n系统 API：" + Build.VERSION.SDK_INT +
                 "\n来源数量：" + sourceRules.size +
                 "\n应用查询：按输入后异步执行\n联系人/日程：需单独授权\n" +
-                "其他 OmniFlow APK 不参与启动\n背景：透明\n组件：" + componentGlass.status)
+                "其他 OmniFlow APK 不参与启动\n背景：" + (if (blurEnabled) "透明" else "实色") +
+                "\n组件：" + componentGlass.status)
             .setPositiveButton("关闭", null).show())
     }
 
@@ -2146,9 +2265,22 @@ class SearchMainActivity : Activity() {
         else panel.notice(text)
     }
 
+    // SR-002: the glass gradients do not cover headings or gaps. Keep the first frame
+    // and the entire content area opaque until real component blur layers are active.
+    private fun applyBackdrop(palette: OmniPalette) {
+        val color = if (blurEnabled) Color.TRANSPARENT else palette.surface
+        root.setBackgroundColor(color)
+        OmniNativeUi.applySystemBarContrast(window, palette.dark)
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = color
+            // API 24–25 cannot show dark navigation icons on a light background.
+            window.navigationBarColor = if (!blurEnabled && Build.VERSION.SDK_INT < 26) Color.BLACK else color
+        }
+    }
+
     private fun applyTheme() {
         val palette = OmniPalette.current(this, appearance.theme)
-        OmniNativeUi.applySystemBarContrast(window, palette.dark)
+        applyBackdrop(palette)
         panel.setDisplayOptions(displayOptions)
         panel.setPalette(palette)
         if (Build.VERSION.SDK_INT >= 35) {
@@ -2172,8 +2304,11 @@ class SearchMainActivity : Activity() {
 
     private fun installBlur() {
         componentGlass = SearchComponentGlass(this, root, { panel.glassSurfaces() }) { enabled ->
-            blurEnabled = enabled
-            panel.setBackgroundBlurEnabled(enabled)
+            if (blurEnabled != enabled) {
+                blurEnabled = enabled
+                applyBackdrop(OmniPalette.current(this, appearance.theme))
+                panel.setBackgroundBlurEnabled(enabled)
+            }
         }
         componentGlass.onScrollMotionChanged = panel::setResultMotion
     }

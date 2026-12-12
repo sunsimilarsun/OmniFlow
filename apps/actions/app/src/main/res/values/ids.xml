@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="root" type="id" />
+    <item name="main_content" type="id" />
+    <item name="scroll" type="id" />
+    <item name="top_history" type="id" />
+    <item name="open_library" type="id" />
+    <item name="brand" type="id" />
+    <item name="heading" type="id" />
+    <item name="sample" type="id" />
+    <item name="text_input" type="id" />
+    <item name="counter" type="id" />
+    <item name="clear_input" type="id" />
+    <item name="add_step" type="id" />
+    <item name="save_flow" type="id" />
+    <item name="step_list" type="id" />
+    <item name="step_count" type="id" />
+    <item name="step_name" type="id" />
+    <item name="undo" type="id" />
+    <item name="redo" type="id" />
+    <item name="preview" type="id" />
+    <item name="share" type="id" />
+    <item name="back_edit" type="id" />
+    <item name="apply" type="id" />
+    <item name="output" type="id" />
+    <item name="share_confirm" type="id" />
+    <item name="dialog_field" type="id" />
+    <item name="dialog_ok" type="id" />
+    <item name="dialog_cancel" type="id" />
+    <item name="dialog_extra" type="id" />
+    <item name="notice" type="id" />
+    <item name="fresh_flow" type="id" />
+    <item name="dialog_body" type="id" />
+    <item name="log_clear" type="id" />
+    <item name="preview_info" type="id" />
+    <item name="detail_steps" type="id" />
+    <item name="restore_flow" type="id" />
+    <item name="preview_original" type="id" />
+    <item name="reset_input" type="id" />
+    <item name="hide_notice" type="id" />
+    <item name="compare" type="id" />
+    <item name="original_label" type="id" />
+    <item name="flow_title" type="id" />
+    <item name="result_title" type="id" />
+    <item name="status_line" type="id" />
+</resources>

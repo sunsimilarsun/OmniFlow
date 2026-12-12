@@ -17,6 +17,35 @@ class SearchCorePipelineTest {
         assertEquals(SearchQueryParser.Kind.SOURCE_SELECT, SearchQueryParser.parseNamed("@Maps", names).kind)
     }
 
+    @Test fun longestNameIsReservedBeforeFilteringDisabledOrDuplicateIdentities() {
+        val names = sequenceOf("地图" to "short", "地图 搜索" to "off", "地图 搜索" to "live")
+        val live = SearchQueryParser.parseNamed("@地图 搜索  公园", names) { it != "off" }
+        assertEquals(SearchQueryParser.Kind.COMMAND, live.kind)
+        assertEquals("live", live.sourceId)
+        assertEquals("公园", live.text)
+        val blocked = SearchQueryParser.parseNamed("@地图 搜索 公园", names) { it == "short" }
+        assertEquals(SearchQueryParser.Kind.SOURCE_SELECT, blocked.kind)
+        assertNull(blocked.sourceId)
+        assertEquals("公园", blocked.text)
+        assertTrue(blocked.terms.isEmpty())
+    }
+
+    @Test fun unresolvedNamedSourcesKeepAnInertPreviewOnly() {
+        val names = sequenceOf("地图" to "maps", "地图 搜索" to "a", "地图 搜索" to "b")
+        for (query in listOf("@地图 搜索  g 上海 & 虹桥", "@未配置  g 上海 & 虹桥")) {
+            val unresolved = SearchQueryParser.parseNamed(query, names)
+            assertEquals(SearchQueryParser.Kind.SOURCE_SELECT, unresolved.kind)
+            assertNull(unresolved.sourceId)
+            assertEquals("g 上海 & 虹桥", unresolved.text)
+            assertTrue(unresolved.terms.isEmpty())
+        }
+        for (query in listOf("@", "@未配置", "@地图 搜索", "@地图 \u0000词", "@地图 " + "词".repeat(8192))) {
+            val parsed = SearchQueryParser.parseNamed(query, names)
+            assertEquals(SearchQueryParser.Kind.SOURCE_SELECT, parsed.kind)
+            assertTrue(parsed.text.isEmpty())
+        }
+    }
+
     @Test fun commandAliasesAreExplicitAndCaseInsensitive() {
         val parsed = SearchQueryParser.parse("WX   扫一扫", aliases)
         assertEquals(SearchQueryParser.Kind.COMMAND, parsed.kind)

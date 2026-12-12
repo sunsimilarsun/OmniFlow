@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f7f8f4">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="description" content="使用一段本地示例，逐项选择、核对并模拟保存摘录和建立待办。">
+  <title>OmniFlow Actions · 动作预览</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23153f36'/%3E%3Cpath d='M14 10l10-3M9 17l15-4M8 23l10-3' stroke='%23bff085' stroke-width='3.2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <style>@@CSS@@</style>
+</head>
+<body>
+  <header class="top">
+    <div class="wrapper top-inner">
+      <div class="brand"><span aria-hidden="true" class="brand-mark"><i></i><i></i><i></i></span><span>OmniFlow <b>Actions</b></span></div>
+      <div class="tools">
+        <span class="offline"><i aria-hidden="true"></i>离线演示</span>
+        <button id="history" type="button" class="history-btn" aria-haspopup="dialog" aria-label="执行记录" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7.2M3 5v6h6M12 7v5l3.5 2"/></svg><span><span class="full">执行</span>记录</span><i id="badge" hidden></i>
+        </button>
+      </div>
+    </div>
+  </header>
+  <main class="wrapper" id="main">
+    <noscript>请在允许 JavaScript 的浏览器中打开此离线演示。</noscript>
+    <div id="storage" class="storage" hidden></div>
+    <div id="surface" aria-busy="true"></div>
+  </main>
+  <template id="scene">@@SCENE@@</template>
+  <div class="sr-only" id="live" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <dialog id="archive" aria-labelledby="archiveTitle">
+    <div id="archiveBody"></div>
+  </dialog>
+  <script>@@SCRIPT@@</script>
+</body>
+</html>

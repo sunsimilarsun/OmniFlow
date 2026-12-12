@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{JS_HASH}}'; style-src 'sha256-{{CSS_HASH}}'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OmniFlow Notes · 我的笔记 · v2</title>
+<style>{{CSS}}</style>
+</head>
+<body data-view="list">
+<svg aria-hidden="true" width="0" height="0" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <defs>{{ICONS}}{{LANDSCAPES}}</defs>
+</svg>
+<header class="appbar">
+  <div class="bar-inner">
+    <div class="brand" aria-label="OmniFlow Notes">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>OmniFlow <b>Notes</b></span>
+    </div>
+    <div class="top-actions">
+      <button id="info" type="button" class="local-status" aria-haspopup="dialog" title="存储说明和键盘快捷键">
+        <span class="status-light" aria-hidden="true"></span><span id="storage-status">仅存本机</span><i data-icon="info"></i>
+      </button>
+      <div class="creation desktop-create">
+        <button type="button" class="btn plain" data-action="clip" aria-haspopup="dialog"><i data-icon="quote"></i>示例摘录</button>
+        <button type="button" class="btn outline" data-action="import" aria-haspopup="dialog"><i data-icon="import"></i>导入摘录</button>
+        <button type="button" class="btn primary" data-action="new"><i data-icon="plus"></i>新建笔记</button>
+      </div>
+    </div>
+  </div>
+</header>
+<main class="workspace">
+  <section id="library" class="library" aria-labelledby="list-heading">
+    <div class="list-controls">
+      <div class="row spread">
+        <h1 id="list-heading">我的笔记</h1>
+        <label class="sort" title="更改排序方式">
+          <i data-icon="sort"></i><span id="order-label">最近更新</span><i data-icon="down"></i>
+          <select id="order" aria-label="排序方式">
+            <option value="recent">最近更新</option>
+            <option value="created">最新创建</option>
+            <option value="title">标题顺序</option>
+          </select>
+        </label>
+      </div>
+      <div class="search" role="search">
+        <i data-icon="search"></i>
+        <input id="query" type="text" aria-label="搜索标题、正文或标签" aria-controls="notes" placeholder="搜索标题、正文或标签" maxlength="160" enterkeyhint="search" autocomplete="off" spellcheck="false" aria-keyshortcuts="Control+k Meta+k">
+        <kbd id="search-key" aria-hidden="true">Ctrl K</kbd>
+        <button type="button" id="clear" class="icon-btn" aria-label="清空搜索" hidden><i data-icon="x"></i></button>
+      </div>
+      <nav id="filters" class="filters" aria-label="笔记范围">
+        <button type="button" data-show="all">全部<span id="all-count"></span></button>
+        <button type="button" data-show="pinned">已固定<span id="pinned-count"></span></button>
+        <button type="button" data-show="archive">归档<span id="archive-count"></span></button>
+      </nav>
+    </div>
+    <div id="note-scroll" class="list-scroll">
+      <p id="result-count" class="sr" aria-live="polite" aria-atomic="true"></p>
+      <div id="notes"></div>
+    </div>
+    <div class="creation mobile-create">
+      <button type="button" class="btn plain" data-action="clip" aria-haspopup="dialog"><i data-icon="quote"></i>示例摘录</button>
+        <button type="button" class="btn outline" data-action="import" aria-haspopup="dialog"><i data-icon="import"></i>导入摘录</button>
+      <button type="button" class="btn primary" data-action="new"><i data-icon="plus"></i>新建笔记</button>
+    </div>
+  </section>
+  <section id="document" class="document" aria-label="笔记内容">
+    <div id="reader" class="reader">
+      <div class="docbar">
+        <button type="button" id="return" class="btn plain back"><i data-icon="left"></i>笔记</button>
+        <span class="read-label" id="read-label"><i data-icon="book"></i><span id="read-name">阅读笔记</span></span>
+        <div class="row reader-actions">
+          <button type="button" id="pin" class="btn plain"></button>
+          <button type="button" id="archive" class="btn plain"></button>
+          <span id="doc-divider" class="divider"></span>
+          <button type="button" id="edit" class="btn soft"><i data-icon="pencil"></i>编辑</button>
+        </div>
+      </div>
+      <div class="read-scroll" id="read-scroll" tabindex="0" aria-label="阅读正文">
+        <article class="paper" id="article"></article>
+      </div>
+    </div>
+    <div id="no-selection" hidden></div>
+    <form id="editor" class="editor" autocomplete="off" hidden novalidate>
+      <div class="docbar editorbar">
+        <button type="button" id="cancel" class="btn plain">取消</button>
+        <h2 id="edit-mode">新建笔记</h2>
+        <button type="submit" id="save" class="btn primary" aria-keyshortcuts="Control+s Meta+s">保存</button>
+      </div>
+      <div class="edit-main">
+        <p id="editor-error" class="error" role="alert" hidden></p>
+        <p id="editor-notice" class="notice" role="status" hidden></p>
+        <div class="edit-switcher row spread">
+          <div class="segments" role="group" aria-label="编辑模式">
+            <button type="button" id="write-tab" aria-pressed="true"><i data-icon="pencil"></i>撰写</button>
+            <button type="button" id="preview-tab" aria-pressed="false"><i data-icon="eye"></i>预览</button>
+          </div>
+          <span id="literal-mode" hidden>纯文本摘录</span>
+          <button type="button" id="format" class="btn plain" aria-haspopup="dialog">Markdown<i data-icon="help"></i></button>
+        </div>
+        <div id="compose">
+          <input id="title" aria-label="笔记标题" aria-required="true" required placeholder="笔记标题" maxlength="80" enterkeyhint="next">
+          <textarea id="plain-title" aria-label="摘录笔记标题" aria-required="true" rows="2" maxlength="240" placeholder="笔记标题" hidden></textarea>
+          <div class="edit-tools">
+            <label class="tag-field"><i data-icon="tag"></i><input id="tag" aria-label="标签" placeholder="添加标签" maxlength="16"></label>
+            <button type="button" id="cover" class="btn plain" aria-haspopup="dialog"><i data-icon="photo"></i><span id="cover-name">添加题图</span><i data-icon="down"></i></button>
+          </div>
+          <div class="format-bar" role="group" aria-label="插入 Markdown 格式">
+            <button type="button" class="icon-btn" data-insert="heading" title="小标题" aria-label="小标题"><i data-icon="heading"></i></button>
+            <button type="button" class="icon-btn" data-insert="bold" title="加粗" aria-label="加粗"><i data-icon="bold"></i></button>
+            <button type="button" class="icon-btn" data-insert="list" title="项目列表" aria-label="项目列表"><i data-icon="list"></i></button>
+            <button type="button" class="icon-btn" data-insert="task" title="待办清单" aria-label="待办清单"><i data-icon="task"></i></button>
+            <button type="button" class="icon-btn" data-insert="quote" title="引用" aria-label="引用"><i data-icon="quote"></i></button>
+            <button type="button" class="icon-btn" data-insert="code" title="行内代码" aria-label="行内代码"><i data-icon="code"></i></button>
+          </div>
+          <textarea id="body" placeholder="写下你的想法…" aria-label="笔记正文" maxlength="30000" spellcheck="false" autocapitalize="sentences"></textarea>
+          <div class="edit-foot"><span id="draft-info" aria-live="polite"></span><span id="char-count"></span></div>
+        </div>
+        <div id="preview-scroll" tabindex="0" aria-label="预览内容" hidden><article class="paper" id="preview"></article></div>
+      </div>
+    </form>
+  </section>
+</main>
+<dialog id="modal" aria-labelledby="modal-title">
+  <div class="modal-top">
+    <h2 id="modal-title"></h2>
+    <button class="icon-btn" type="button" id="modal-close" aria-label="关闭对话框"><i data-icon="x"></i></button>
+  </div>
+  <div id="modal-content"></div>
+  <div class="modal-actions" id="modal-actions"></div>
+</dialog>
+<div id="toast" hidden>
+  <span id="toast-text" role="status"></span>
+  <button type="button" id="undo">撤销</button>
+  <button type="button" id="toast-close" class="icon-btn" aria-label="关闭提示"><i data-icon="x"></i></button>
+</div>
+<noscript>请在启用 JavaScript 的浏览器中打开 Notes。</noscript>
+<script>{{JS}}</script>
+</body>
+</html>

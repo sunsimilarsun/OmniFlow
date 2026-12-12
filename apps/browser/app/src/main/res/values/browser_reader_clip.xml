@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="browser_clip_export" />
+    <string name="browser_clip_action">导出给 Notes</string>
+    <string name="browser_clip_hint">长按选中文字，在选文菜单中点「导出给 Notes」。</string>
+    <string name="browser_clip_fallback_title">网页摘录</string>
+    <string name="browser_clip_select_first">请先在阅读模式中选中文字</string>
+    <string name="browser_clip_preview">仅保存 JSON 文件，之后可在支持此格式的 Notes 中手动导入。\n\n标题　%1$s\n来源　%2$s\n\n选中 %3$d 个字符\n%4$s</string>
+    <string name="browser_clip_confirm">选择保存位置</string>
+    <string name="browser_clip_no_picker">无法打开系统文件选择器，请稍后再试</string>
+    <string name="browser_clip_expired">阅读页面已变化，请重新选择并导出</string>
+    <string name="browser_clip_invalid_target">系统未返回有效的文档位置，未写入摘录</string>
+    <string name="browser_clip_writing">正在保存摘录…</string>
+    <string name="browser_clip_saved">摘录已保存。可在支持此格式的 Notes 中手动导入。</string>
+    <string name="browser_clip_failed">摘录保存失败，文件可能不完整。请检查保存位置后重试。</string>
+</resources>

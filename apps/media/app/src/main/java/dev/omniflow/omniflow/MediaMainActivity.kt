@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -146,6 +147,16 @@ class MediaMainActivity : Activity() {
 
     private fun showPlayerEntry() {
         content.addView(label("播放你的媒体", 25f))
+        val samples = "$packageName.samples"
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            packageManager.resolveContentProvider(samples, 0)?.packageName == packageName) {
+            content.addView(button("试听内置合成音频 · 2 首") {
+                val tracks = listOf("valley.wav" to "山谷晨雾", "coast.wav" to "潮汐来信")
+                MediaPlaylistUi.play(this, tracks.map { (file, title) ->
+                    checkNotNull(MediaPlaylistStore.item("content://$samples/$file", "AUDIO", title, emptyMap()))
+                })
+            })
+        }
         content.addView(note("粘贴媒体直链，或从系统文件选择器打开视频和音频。"))
         val input = EditText(this).apply {
             contentDescription = "媒体链接"

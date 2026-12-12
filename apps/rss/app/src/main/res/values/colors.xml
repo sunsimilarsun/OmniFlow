@@ -1,0 +1,14 @@
+<resources>
+    <color name="paper">#FFFFFF</color>
+    <color name="warm">#F7F8F3</color>
+    <color name="forest">#164638</color>
+    <color name="green">#176548</color>
+    <color name="mint">#E5F1E6</color>
+    <color name="ink">#1A312B</color>
+    <color name="body">#293C35</color>
+    <color name="muted">#566A60</color>
+    <color name="line">#DEE6DF</color>
+    <color name="rust">#964D28</color>
+    <color name="amber">#814416</color>
+    <color name="warning">#FFF3DE</color>
+</resources>

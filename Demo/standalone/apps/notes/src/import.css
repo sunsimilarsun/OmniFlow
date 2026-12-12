@@ -1,0 +1,86 @@
+/* v2 file handoff. The user explicitly picks a single local file. */
+.desktop-create [data-action=clip] {padding-inline:10px}
+#modal[data-file-stage] {width:min(516px,calc(100% - 32px))}
+#modal[data-file-stage] #modal-content:focus-visible {outline:2px solid var(--brand); outline-offset:-3px}
+#modal[data-file-stage] .modal-actions {border-top:1px solid var(--line); margin-top:18px; padding-block:16px 18px}
+#modal[data-file-stage] .modal-actions .primary {min-width:125px}
+.import-panel {min-width:0; overflow-wrap:anywhere}
+.file-hero,.original-note,.import-error {
+  border:1px solid #dce5d7; border-radius:17px; padding:21px 20px; background:var(--side)
+}
+.file-hero {display:flex; align-items:center; flex-direction:column; text-align:center}
+.file-badge {display:grid; place-items:center; width:55px; height:55px; background:#e1efdc; border-radius:17px; color:var(--brand)}
+.file-badge .icon {width:29px; height:29px; stroke-width:1.55}
+#modal-content .file-hero h3 {font-size:18px; margin:13px 0 6px}
+.file-hero .explain {max-width:22em; text-wrap:balance}
+.file-spec {margin-top:15px; font:12px/1.4 ui-monospace,Consolas,monospace; color:#5b6b60}
+.practice-row,.file-row,.import-source,.import-summary {display:flex; align-items:center; gap:8px}
+.practice-row {justify-content:space-between; gap:4px; margin:11px 0 4px; color:#475d51; font-size:14px}
+.practice-row .btn,.file-row .btn {font-size:14px; color:var(--brand); min-height:44px; padding:0 7px; flex-shrink:0}
+#modal-content .import-panel > .explain {font-size:13px; color:#596a61}
+.file-row {margin-bottom:10px; min-height:44px; color:#4c6354}
+.file-name,.file-error-name {font-size:13px; color:#455b4e; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; min-width:0; flex:1; unicode-bidi:isolate}
+.file-error-name {margin:2px 0 14px}
+.file-row > .icon {color:var(--brand)}
+.file-row .btn {margin-left:auto}
+.import-preview {background:#fbfaf4; border:1px solid #eae8d9; padding:17px 19px; border-radius:16px; margin-bottom:12px}
+.import-summary {color:#236443; font-size:13px; font-weight:580; gap:5px}
+.import-summary > .icon {width:16px; height:16px; stroke-width:2.5}
+.summary-count {margin-left:auto; color:#637166; font-size:12px; font-weight:450}
+#modal-content .import-title,#modal-content .original-title {font:700 22px/1.55 var(--serif); color:#1c3e30; margin:12px 0 8px; text-wrap:balance}
+.import-source,.original-label {color:#566859; font-size:13px; line-height:1.6}
+.import-source {align-items:flex-start}
+.import-source .icon {width:16px; height:16px; margin-top:2px}
+.import-source bdi {min-width:0; overflow-wrap:anywhere}
+.import-text {margin-top:14px; padding-top:13px; border-top:1px solid #e4e5d9; color:#394b3e; line-height:1.86; font-size:15px}
+.import-text,.import-label,.original-label,.import-title,.original-title,.literal-title,.plain-note p {white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:plaintext}
+.file-id {display:block; color:#546558; font:12px/1.6 ui-monospace,Consolas,monospace; overflow-wrap:anywhere; margin-top:13px}
+.import-error {border-color:#edd9c8; background:#fdf6ed; margin:0 0 15px}
+.import-error strong,#modal-content #import-save-status.save-error {color:#963b29}
+#modal-content .import-error p {margin-top:5px; color:#774b35}
+.original-note {margin-bottom:13px}
+.file-origin {margin:0 0 20px; background:#f6f7f1; border-radius:12px; padding:14px 17px}
+.file-origin .file-id {margin-top:7px}
+.file-kind,#literal-mode {display:inline-block; color:#346049; font-size:13px; font-weight:590}
+.file-kind {margin-bottom:6px}
+#plain-title {flex-shrink:0; width:100%; font:700 23px/1.48 var(--serif); color:#193b2d; resize:none; border-bottom:1px solid var(--line); scrollbar-width:thin}
+#plain-title:focus {border-bottom-color:#75a68c}
+#plain-title[aria-invalid="true"] {border-bottom-color:#ad482a}
+#compose:has(#plain-title:not([hidden])) .edit-tools {border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:0}
+@media (max-width:990px) and (min-width:800px) {
+  .desktop-create [data-action=clip] {padding-inline:6px}
+  .desktop-create .btn {gap:6px}
+}
+@media (max-width:799px) {
+  .mobile-create {gap:10px}
+  .mobile-create [data-action=clip],.mobile-create [data-action=import] {
+    flex:0.7; flex-direction:column; gap:4px; font-size:12px; min-height:48px; border:0; color:#415c4e; padding-inline:3px; border-radius:10px
+  }
+  .mobile-create [data-action=import] {background:var(--soft); color:var(--brand)}
+  .mobile-create [data-action=import] .icon,.mobile-create [data-action=clip] .icon {width:20px; height:20px}
+  .mobile-create .primary {flex:1.18}
+  #modal[data-file-stage] {width:min(480px,100%)}
+  #modal[data-file-stage] .modal-actions {padding-block:13px calc(15px + var(--safe-bottom)); margin-top:13px}
+  .file-hero {padding:19px 14px}
+  .import-preview {padding:15px}
+  #modal-content .import-title,#modal-content .original-title {font-size:20px}
+  #plain-title {font-size:21px}
+  #literal-mode {font-size:12px}
+  .file-row {margin-bottom:6px}
+  .file-kind {font-size:12px}
+}
+@media (max-width:350px) {
+  .mobile-create {gap:7px}
+  #choose-file .icon {display:none}
+  #choose-file {padding-inline:7px}
+  .mobile-create .primary {padding-inline:6px; font-size:14px}
+  .import-preview {padding:13px}
+  .summary-count {font-size:11px}
+}
+@media (max-height:540px) {
+  #modal[data-file-stage] .modal-actions {padding-block:7px calc(7px + var(--safe-bottom)); margin-top:6px}
+  .file-hero {padding:10px}
+  .file-badge {display:none}
+  #modal-content .file-hero h3 {margin-top:2px}
+  .practice-row {margin-top:3px}
+}

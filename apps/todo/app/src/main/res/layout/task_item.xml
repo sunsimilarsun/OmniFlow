@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:minHeight="74dp">
+    <CheckBox
+        android:id="@+id/complete"
+        android:layout_width="48dp"
+        android:layout_height="56dp"
+        android:importantForAccessibility="yes"
+        android:buttonTint="@color/fern" />
+    <FrameLayout
+        android:id="@+id/open_task"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:minHeight="72dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingTop="11dp"
+        android:paddingBottom="11dp"
+        android:paddingStart="2dp"
+        android:paddingEnd="6dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:layout_marginEnd="30dp"
+            android:importantForAccessibility="noHideDescendants"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/task_title"
+                style="@style/TodoBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="3"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:textSize="16sp" />
+            <TextView
+                android:id="@+id/task_day"
+                style="@style/TodoBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="end|center_vertical"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_arrow" />
+    </FrameLayout>
+</LinearLayout>

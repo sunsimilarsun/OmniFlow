@@ -65,8 +65,9 @@ internal object SearchQueryParser {
         return text(Kind.TEXT, input)
     }
 
-    /** Resolve the longest complete source name (or alias), never guess between equal names. */
-    fun parseNamed(raw: String, sources: Sequence<Pair<String, String>>): Parsed {
+    /** Reserve the longest full name first. Only a unique enabled target at that length can run. */
+    fun parseNamed(raw: String, sources: Sequence<Pair<String, String>>,
+                   enabled: (String) -> Boolean = { true }): Parsed {
         if (raw.length > 8192 || '\u0000' in raw)
             return Parsed(Kind.SOURCE_SELECT, "", error = "查询过长或含无效字符")
         val input = raw.trim().removePrefix("@")
@@ -74,10 +75,12 @@ internal object SearchQueryParser {
             id.isNotBlank() && name.isNotBlank() && input.startsWith(name, ignoreCase = true) &&
                 (input.length == name.length || input[name.length].isWhitespace())
         }.toList()
-        val length = matches.maxOfOrNull { it.first.length } ?: return Parsed(Kind.SOURCE_SELECT, "")
-        val id = matches.filter { it.first.length == length }.map { it.second }.distinct().singleOrNull()
-            ?: return Parsed(Kind.SOURCE_SELECT, "")
-        val payload = input.substring(length).trim()
+        // An unresolved @target is never executable. Preserve only a keyword preview for explicit re-selection.
+        val length = matches.maxOfOrNull { it.first.length } ?: input.indexOfFirst { it.isWhitespace() }
+        val payload = if (length > 0) input.substring(length).trim() else ""
+        val ids = matches.filter { it.first.length == length }.map { it.second }.distinct()
+        val id = ids.singleOrNull(enabled)
+            ?: return Parsed(Kind.SOURCE_SELECT, payload, sourceId = ids.singleOrNull())
         return if (payload.isEmpty()) Parsed(Kind.SOURCE_SELECT, "", sourceId = id)
             else text(Kind.COMMAND, payload, id)
     }

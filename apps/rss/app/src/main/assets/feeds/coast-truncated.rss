@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>损坏的测试订阅</title>
+    <item>
+      <guid>should-never-be-visible</guid>
+      <title>未完成的订阅不能替换旧内容</title>
+      <description>首条完整，但整份文档没有闭合。</description>
+    </item>
+    <item>
+      <title>第二条在这里截断

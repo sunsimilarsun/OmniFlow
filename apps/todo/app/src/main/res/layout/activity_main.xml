@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/mast"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp">
+        <ImageView
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_launcher" />
+        <TextView
+            style="@style/TodoBody"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="9dp"
+            android:text="@string/app_name"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="20sp" />
+        <TextView
+            android:id="@+id/current_day"
+            style="@style/TodoBody"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="14sp"
+            android:textColor="@color/muted" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/hero"
+        android:layout_width="match_parent"
+        android:layout_height="112dp"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_hero">
+        <ImageView
+            android:id="@+id/landscape"
+            android:layout_width="174dp"
+            android:layout_height="112dp"
+            android:layout_gravity="end|bottom"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/landscape" />
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="17dp"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/headline"
+                style="@style/TodoBody"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/forest"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+            <ProgressBar
+                android:id="@+id/progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="108dp"
+                android:layout_height="8dp"
+                android:layout_marginTop="9dp"
+                android:importantForAccessibility="no"
+                android:progressTint="@color/fern" />
+            <TextView
+                android:id="@+id/completed_count"
+                style="@style/TodoBody"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:textColor="@color/forest"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <RadioGroup
+        android:id="@+id/filters"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="6dp"
+        android:padding="3dp"
+        android:orientation="horizontal"
+        android:background="@drawable/bg_tabs">
+        <RadioButton
+            android:id="@+id/filter_today"
+            style="@style/TodoTab"
+            android:text="@string/today" />
+        <RadioButton
+            android:id="@+id/filter_all"
+            style="@style/TodoTab"
+            android:text="@string/all_tasks" />
+        <RadioButton
+            android:id="@+id/filter_undated"
+            style="@style/TodoTab"
+            android:text="@string/undated" />
+    </RadioGroup>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+        <ListView
+            android:id="@+id/tasks"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:divider="@color/border"
+            android:dividerHeight="1dp"
+            android:choiceMode="none"
+            android:focusable="true"
+            android:descendantFocusability="afterDescendants"
+            android:overScrollMode="ifContentScrolls" />
+
+        <ScrollView
+            android:id="@+id/empty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="22dp"
+                android:gravity="center">
+                <ImageView
+                    android:id="@+id/empty_icon"
+                    android:layout_width="66dp"
+                    android:layout_height="66dp"
+                    android:layout_marginBottom="15dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_empty" />
+                <TextView
+                    android:id="@+id/placeholder_title"
+                    style="@style/TodoBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/loading"
+                    android:textStyle="bold"
+                    android:textSize="18sp"
+                    android:accessibilityLiveRegion="polite" />
+                <TextView
+                    android:id="@+id/placeholder_hint"
+                    style="@style/TodoBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:gravity="center"
+                    android:textColor="@color/muted"
+                    android:textSize="14sp" />
+                <Button
+                    android:id="@+id/retry"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:minHeight="48dp"
+                    android:text="@string/retry"
+                    android:textColor="@color/forest"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/undo_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:background="@drawable/bg_undo"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/undo_message"
+            style="@style/TodoBody"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="14dp"
+            android:textColor="@color/forest"
+            android:textSize="14sp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:accessibilityLiveRegion="polite" />
+        <Button
+            android:id="@+id/undo"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:minWidth="58dp"
+            android:textColor="@color/forest"
+            android:textStyle="bold"
+            android:text="@string/undo" />
+        <ImageButton
+            android:id="@+id/dismiss_undo"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_close"
+            android:contentDescription="@string/close_undo" />
+    </LinearLayout>
+    <Button
+        android:id="@+id/create"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginBottom="14dp"
+        android:minHeight="54dp"
+        android:background="@drawable/bg_primary"
+        android:textSize="17sp"
+        android:text="@string/create"
+        android:textColor="@color/paper" />
+</LinearLayout>

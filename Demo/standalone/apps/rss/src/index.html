@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f8f9f5">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OmniFlow RSS · 全部文章</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='11' fill='%23144337'/%3E%3Cg fill='none' stroke='%23d3efad' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M10 10a16 16 0 0 1 16 16M10 17a9 9 0 0 1 9 9'/%3E%3C/g%3E%3Ccircle cx='11' cy='25' r='2.5' fill='%23d3efad'/%3E%3C/svg%3E">
+<style>
+/* INLINE_CSS */
+</style>
+</head>
+<body>
+<svg id="sprites" aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg"></svg>
+<a class="skip" href="#search">跳到搜索</a>
+<div id="shell">
+  <aside id="rail" aria-label="订阅导航">
+    <div class="identity"></div>
+    <nav id="shelves" aria-label="文章分类"></nav>
+    <div class="source-head"><h2>订阅源</h2><span id="source-total"></span></div>
+    <nav id="sources" aria-label="按订阅源筛选"></nav>
+    <div class="rail-bottom">
+      <button class="row" data-act="settings" data-key="settings-rail"><span data-icon="settings"></span>演示设置</button>
+      <span class="local-caption"><span data-icon="offline"></span><span class="offline-label">离线样例 · 仅存本机</span></span>
+    </div>
+  </aside>
+  <main id="feed" aria-label="订阅文章">
+    <div class="feed-heading">
+      <div class="head-line">
+        <div class="identity"></div>
+        <div class="desktop-title"><h1 id="section-title" tabindex="-1">全部文章</h1><span id="total"></span></div>
+        <div class="head-actions">
+          <button id="refresh" class="icon" data-act="refresh" data-key="refresh" title="刷新全部订阅" aria-label="刷新全部订阅"><span data-icon="refresh"></span><span class="refresh-text">刷新</span></button>
+          <button class="icon mobile-settings" data-act="settings" data-key="settings-mobile" title="演示设置" aria-label="演示设置"><span data-icon="settings"></span></button>
+        </div>
+      </div>
+      <div class="search-box">
+        <span data-icon="search"></span>
+        <label class="visually-hidden" for="search">搜索文章、摘要或订阅源</label>
+        <input id="search" type="search" inputmode="search" placeholder="搜索文章、摘要或订阅源" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" maxlength="100">
+        <kbd aria-hidden="true">/</kbd>
+        <button class="icon" id="clear" hidden data-act="clear" aria-label="清空搜索" title="清空搜索"><span data-icon="x"></span></button>
+      </div>
+      <div id="scope-line"></div>
+      <div class="filters">
+        <div id="tabs" role="group" aria-label="按阅读状态筛选"></div>
+        <button class="sort-btn" data-act="options" title="排序与批量操作" aria-label="排序与批量操作" data-key="options"><span data-icon="sort"></span><span id="sort-title">最新</span></button>
+      </div>
+      <div id="sync" aria-live="polite" aria-atomic="true"></div>
+      <div id="storage-warning" role="status" hidden></div>
+    </div>
+    <div id="results" tabindex="-1" aria-label="文章列表">
+      <div id="items"></div>
+      <div id="feed-tail"></div>
+    </div>
+    <nav id="dock" aria-label="主导航"></nav>
+  </main>
+  <section id="reader" aria-label="文章阅读">
+    <div id="reader-actions" role="group" aria-label="阅读操作"></div>
+    <div id="pages" tabindex="0" aria-label="文章正文"></div>
+    <div id="reader-dock"></div>
+  </section>
+</div>
+<dialog id="dialog" aria-labelledby="modal-title"></dialog>
+<div id="toast" hidden></div>
+<div class="visually-hidden" id="announce" role="status" aria-live="polite" aria-atomic="true"></div>
+<noscript>这份独立 RSS 样例需要在浏览器中启用 JavaScript。</noscript>
+<script>
+'use strict';
+(() => {
+/* INLINE_SCRIPTS */
+})();
+</script>
+</body>
+</html>

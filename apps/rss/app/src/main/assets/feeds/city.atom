@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>urn:omniflow:sample:city</id>
+  <title>城市切片</title>
+  <updated>2026-12-12T09:15:00+08:00</updated>
+  <author><name>街角观察小组</name></author>
+  <link rel="self" href="https://city.example.invalid/feed.atom"/>
+  <entry>
+    <id>urn:sample:001</id>
+    <title>一家小书店，怎样改变一条街</title>
+    <updated>2026-12-12T01:15:00Z</updated>
+    <link rel="self" href="https://city.example.invalid/feed/001"/>
+    <link rel="alternate" href="https://city.example.invalid/shop"/>
+    <summary>店主把橱窗向里退了两米，给路过的人留下一条长凳。</summary>
+    <content type="text">这家书店最先开张的部分是一条长凳。施工围挡还没拆干净，买完菜的邻居已经习惯把手里的袋子搁在上面，坐下来聊几句。
+
+店主阿栩在画平面图时，算过这两米进深能放下多少书。最后，他还是把玻璃往里挪了挪。街上有三家卖早点的铺子，一家裁缝店，却没有一个能安稳坐下来的地方。
+
+夏天，凳子在树荫下。下雨时，屋檐滴下来的水恰好越过鞋尖。坐在右边的人能看见书架上新到的绘本，坐在左边的人能看见公交车从桥头转弯。
+
+慢慢地，书店有了一张固定的时间表。早上有人来读报，四点有孩子来等家长，晚上附近饭馆的厨师会在这里歇一会儿。
+
+我问阿栩，坐过这条凳子的人里，有多少最后走进了书店。他笑了笑说，倒是有不少进来买书的人，出门后又坐了一会儿。</content>
+  </entry>
+  <entry>
+    <id>urn:sample:002</id>
+    <title>坐慢车去看河流转弯</title>
+    <updated>2026-12-11T09:48:00Z</updated>
+    <link href="https://city.example.invalid/rail"/>
+    <summary>列车第七次穿出隧道时，河水突然从右侧车窗换到了左边。</summary>
+    <content type="text">这趟车在地图上画了一个很大的弧。买票时，售票员建议我坐另一班快车，能早到四十分钟。我说想看看河，她就替我挑了一个靠窗的位置。
+
+起初水面很宽，远处的沙洲像一块浅色的补丁。再往上游走，河道收紧，两岸的石头高起来，车里的人说话也跟着轻了。
+
+第七次穿出隧道，河到了车厢左边。坐在对面的小男孩主动挪出一个位置，我们看见一艘运木头的小船，正在桥墩边缓慢掉头。
+
+到终点站时，男孩已经把弯弯曲曲的河画在了车票背面。我问他哪一段最好看，他指了指图上两条线交叉的地方。</content>
+  </entry>
+  <entry>
+    <id>urn:sample:003</id>
+    <title>屋檐下的公共客厅</title>
+    <updated>2026-12-09T16:20:00+08:00</updated>
+    <link rel="alternate" href="https://city.example.invalid/steps"/>
+    <summary>一小块能挡雨的空地，慢慢长出了茶桌和邻里公告栏。本文只提供摘要。</summary>
+  </entry>
+</feed>

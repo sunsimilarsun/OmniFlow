@@ -209,7 +209,7 @@ class SearchProductActivity : Activity() {
         OmniNativeUi.applySystemBarContrast(window, style.dark)
         val names = mapOf("sources" to ("来源与快捷入口" to "搜索来源与动作，统一管理"),
             "settings" to ("设置" to "让搜索按你的习惯工作"),
-            "appearance" to ("外观" to "透明背景 · 局部玻璃"),
+            "appearance" to ("外观" to "主题、玻璃材质与字号"),
             "launch" to ("启动与返回" to "新入口回搜索，正常回调继续原操作"),
             "data" to ("数据与备份" to "保留现有格式与恢复机制"))
         val (title, subtitle) = names.getValue(page)
@@ -551,7 +551,7 @@ class SearchProductActivity : Activity() {
         } }
         section("玻璃材质")
         choiceRow(listOf("thin" to "轻薄", "balanced" to "均衡", "highcontrast" to "高对比"), data.options.material) { value -> write { SearchDisplayOptions.update(applicationContext) { it.copy(material = value) } } }
-        textNotice("搜索空白背景保持透明。系统不支持模糊时仅组件回退半透明；管理页保留稳定窗口，不显示原型壁纸。")
+        textNotice("局部模糊生效时，搜索背景透明。模糊不可用时，搜索页采用主题底色，避免下层文字透出。")
         section("文字大小")
         choiceRow(listOf("1.0" to "标准", "1.15" to "较大", "1.3" to "大字体"), data.options.textScale.toString()) { value -> write { SearchDisplayOptions.update(applicationContext) { it.copy(textScale = value.toFloat()) } } }
         section("显示")

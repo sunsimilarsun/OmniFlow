@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#1B3029</color>
+    <color name="forest">#174E3B</color>
+    <color name="fern">#207356</color>
+    <color name="muted">#576A60</color>
+    <color name="border">#DAE4DC</color>
+    <color name="sage">#E6F1E5</color>
+    <color name="wash">#F3F6F1</color>
+    <color name="oat">#F8F0DC</color>
+    <color name="lime">#CEEE9A</color>
+    <color name="rust">#9A4029</color>
+</resources>

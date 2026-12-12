@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OmniFlow Home</string>
+    <string name="loading">正在打开我的桌面…</string>
+    <string name="saving">正在保存布局…</string>
+    <string name="no_targets">本机未找到可启动的 OmniFlow %1$s。安装或启用后可以重试，原有快捷卡和收藏会保留。</string>
+    <string name="target_blocked">系统不允许打开 OmniFlow %1$s。请检查此应用是否已启用，或留在 Home 继续使用其他功能。</string>
+    <string name="target_error">暂时无法打开 OmniFlow %1$s。卡片和收藏均已保留，可以稍后再试。</string>
+    <string name="cant_save">保存失败。原有版本已保留，请检查存储空间后重试。</string>
+    <string name="layout_changed">另一个窗口已保存布局。请重新载入，避免覆盖较新的版本。</string>
+    <string name="corrupt">当前布局无法读取。可尝试读取保护副本，原文件会保存在 Home 私有目录。</string>
+    <string name="newer">这份布局来自更新的 Home 版本。为保护原有数据，请使用对应版本打开。</string>
+</resources>

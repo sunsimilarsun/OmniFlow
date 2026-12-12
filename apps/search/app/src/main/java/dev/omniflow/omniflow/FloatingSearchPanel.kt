@@ -35,6 +35,7 @@ internal class FloatingSearchPanel(
     private val iconBinder = SearchButtonIconBinder(context)
     private var selectedIcon: Drawable? = null
     private var noticeView: TextView? = null
+    private var keepInputNotice = false
     private val hints = mutableListOf<TextView>()
     private val column = LinearLayout(context)
     private val header = LinearLayout(context)
@@ -115,6 +116,7 @@ internal class FloatingSearchPanel(
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                clearInputNotice()
                 clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 if (s.isNullOrEmpty()) { if (quickDirty) paintQuickActions() else bindQuickActionIcons() }
                 if (!s.isNullOrEmpty() && quickScroll.visibility == View.VISIBLE) quickBinder.cancel()
@@ -257,7 +259,9 @@ internal class FloatingSearchPanel(
         scopeTabs.setBlurred(backgroundBlur)
         dock.background = style.glass(21, backgroundBlur)
         manage.background = style.glass(12, backgroundBlur)
-        input.setTextColor(style.ink); input.setHintTextColor(style.quiet); input.textSize = style.sp(14f)
+        input.setTextColor(style.ink)
+        input.setHintTextColor(if (backgroundBlur) style.quiet else style.sub)
+        input.textSize = style.sp(14f)
         manageLabel.setTextColor(style.sub); manageLabel.textSize = style.sp(10f)
         manageIcon.setImageDrawable(SearchProductGlyph("plus", style.sub))
         clear.setImageDrawable(OmniGlyph("close", style.sub))
@@ -406,6 +410,8 @@ internal class FloatingSearchPanel(
     fun reconcileResultCards(prefix: List<View>, cards: List<Pair<View, Boolean>>) {
         val usedRows = mutableSetOf<View>()
         val blocks = prefix.toMutableList()
+        // Late batches must not erase a failure while the same query is still being edited.
+        if (keepInputNotice) noticeView?.let { blocks.add(0, it) }
         fun move(parent: ViewGroup, child: View, index: Int, params: ViewGroup.LayoutParams) {
             if (child.parent === parent && parent.getChildAt(index) === child) {
                 val old = child.layoutParams
@@ -454,7 +460,8 @@ internal class FloatingSearchPanel(
         blocks.forEachIndexed { position, block ->
             move(results, block, position, block.layoutParams ?: LinearLayout.LayoutParams(-1, -2))
         }
-        hints.clear(); noticeView = null
+        hints.clear()
+        if (!keepInputNotice) noticeView = null
         resultScroll.visibility = View.VISIBLE
     }
 
@@ -517,12 +524,31 @@ internal class FloatingSearchPanel(
             setPadding(dp(3), dp(8), dp(3), dp(9))
         }
         row.addView(style.label(title, 11f, style.sub), LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(style.label(subtitle, 10f, style.quiet))
+        row.addView(style.label(subtitle, 10f, style.sub))
         return row
     }
     fun resultHeading(title: String, subtitle: String) { results.addView(resultHeadingView(title, subtitle)) }
-    fun clearResults() { results.removeAllViews(); hints.clear(); noticeView = null; resultScroll.visibility = View.VISIBLE }
-    fun notice(text: String) {
+    fun clearResults(sameInput: Boolean = false) {
+        if (!sameInput || !keepInputNotice) {
+            results.removeAllViews()
+            noticeView = null
+            keepInputNotice = false
+        } else {
+            for (i in results.childCount - 1 downTo 0) {
+                if (results.getChildAt(i) !== noticeView) results.removeViewAt(i)
+            }
+        }
+        hints.clear()
+        resultScroll.visibility = View.VISIBLE
+    }
+    fun clearInputNotice() {
+        if (!keepInputNotice) return
+        noticeView?.let { results.removeView(it) }
+        noticeView = null
+        keepInputNotice = false
+    }
+    fun notice(text: String, untilEdited: Boolean = false) {
+        keepInputNotice = untilEdited
         val notice = noticeView?.takeIf { it.parent === results } ?: style.label("", 12f, style.sub).apply {
             setPadding(dp(12), dp(12), dp(12), dp(12)); tag = "glass_result"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -532,6 +558,7 @@ internal class FloatingSearchPanel(
         notice.text = text; notice.background = style.glass(14, backgroundBlur && !resultMotion)
     }
     fun message(text: String) {
+        if (keepInputNotice && noticeView?.text == text) return
         val label = style.label(text, 12f, style.sub).apply { setPadding(dp(12), dp(15), dp(12), dp(15)) }
         hints.add(label); results.addView(label)
     }

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#103f38">
+<meta name="description" content="OmniFlow 九款独立应用的交互演示。用样例数据体验搜索、阅读、记录、整理和桌面布局。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>OmniFlow · 应用体验室</title>
+<style>
+*{box-sizing:border-box}
+:root{font:100%/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#19372f;background:#f2f6f4}
+body{margin:0}
+main{width:min(1110px,94%);margin:auto;padding:26px 0 max(24px,env(safe-area-inset-bottom))}
+section{isolation:isolate;position:relative;overflow:hidden;border-radius:26px;background:linear-gradient(115deg,#0b362e,#104840);color:#f8fff3;padding:26px 34px 30px}
+.brand{display:flex;align-items:center;gap:10px;font-size:1.22rem;font-weight:720;letter-spacing:-.045em}
+.ver{letter-spacing:0;font-size:.875rem;color:#d5f0e4;border-left:1px solid #52867b;margin-left:3px;padding-left:12px;font-weight:450}.brand svg{width:31px;height:31px;color:#c1f689}
+.pattern{position:absolute;right:0;top:0;height:100%;width:57%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 44%)}
+h1{font-size:clamp(2rem,4vw,2.68rem);letter-spacing:-.035em;line-height:1.2;margin:20px 0 8px}
+section p{color:#dbede4;margin:0;max-width:70%}
+nav,.filters,header,footer,.meta{display:flex;align-items:center}
+nav{gap:14px;margin:18px 0;justify-content:space-between}
+.filters{gap:5px}
+button,input,a{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;min-height:44px;font-size:.91rem;border-radius:14px;color:#485e56;padding:8px 15px}
+button[aria-pressed=true]{color:#104c3b;background:#dbece1;font-weight:670}
+button:hover{color:#0b4e3b}
+.find{min-width:0;display:flex;align-items:center;border-radius:14px;border:1px solid #cfdfd7;background:white;width:263px;padding:0 13px;gap:9px}
+.find svg{width:21px;height:21px;flex:none;color:#506c61}
+input{background:none;width:100%;border:0;min-width:0;height:44px;padding:0;outline:none}
+input::placeholder{color:#657970}
+.find:focus-within,button:focus-visible,article:focus-within{outline:3px solid #40806c;outline-offset:3px}
+a:focus-visible{outline:none}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+article{position:relative;display:flex;flex-direction:column;background:white;border:1px solid #d9e4de;border-radius:19px;padding:18px 20px 15px;transition:box-shadow .15s,border-color .15s}
+[hidden]{display:none!important}
+article:hover{border-color:var(--accent);box-shadow:0 5px 18px #1333270b}
+header{gap:12px}
+header svg{display:block;width:44px;height:44px;padding:9px;color:var(--accent);border-radius:14px;background:color-mix(in srgb,currentColor 11%,white);fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+h2{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:1.32rem;letter-spacing:-.025em;line-height:1.3}
+small{color:#4a655c;font-size:.9rem;font-weight:450;letter-spacing:0}
+article p{margin:13px 0 15px;color:#415a51}
+footer{margin-top:auto;gap:10px;justify-content:space-between;border-top:1px solid #e6ece9;padding-top:10px;font-size:.875rem}
+footer>span{color:#546c63}
+a{color:var(--accent);font-weight:670;text-decoration:none}
+a:after{position:absolute;content:"";inset:0;border-radius:19px}
+.meta{margin-top:20px;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;color:#53695f;font-size:.88rem}
+.meta span:first-child{color:#365e50;font-weight:600}
+#empty{text-align:center;margin:2rem auto;background:white;border-radius:18px;padding:1.4rem}
+#empty button{margin-left:8px;color:#165745;background:#deeee4}
+@media(max-width:990px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}section p{max-width:78%}}
+@media(max-width:740px){
+main{width:min(93%,580px);padding-top:14px}
+section{border-radius:22px;padding:20px}
+.pattern{height:116px;width:62%;right:-10%}
+.brand{font-size:1.1rem;gap:7px}.brand svg{width:26px;height:26px}
+h1{margin:14px 0 8px}
+section p{max-width:100%;font-size:.92rem}
+nav{flex-direction:column;gap:9px;margin:14px 0 12px}
+.find{order:-1;width:100%}
+.filters{width:100%;gap:2px}
+.filters button{flex:1;white-space:nowrap;padding:6px 3px;font-size:.875rem}
+#grid{grid-template-columns:1fr;gap:10px}
+article{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:13px 16px 14px}
+article p{grid-column:1 / -1;grid-row:2;margin:7px 0 0;font-size:.94rem}
+header{gap:10px;padding-right:5px}
+header svg{flex:none;width:40px;height:40px;padding:8px;border-radius:12px}
+h2{font-size:1.17rem;gap:5px}
+small{font-size:.875rem}
+footer{grid-column:2;grid-row:1;min-height:44px;border:0;padding:0;margin:0}
+footer span{display:none}
+footer a{font-size:.875rem}
+.meta{gap:6px;display:grid;margin:16px 2px 0}
+}
+@media(max-width:360px){article{padding:13px 12px}header{padding-right:4px;gap:7px}h2{font-size:1.08rem}}
+@media(prefers-reduced-motion:reduce){article{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<section>
+<svg class="pattern" aria-hidden="true" viewBox="0 0 600 210" preserveAspectRatio="xMidYMid slice" fill="none"><g stroke="#ceff9d" opacity=".44"><path d="M-40 125.0 C150 270.0 215 55.0 328 104.0 S475 257.0 682 53.0" fill="none" stroke-width="1.45"/><path d="M-40 127.4 C150 268.4 215 52.8 328 102.7 S475 253.8 682 50.5" fill="none" stroke-width="0.9"/><path d="M-40 129.8 C150 266.8 215 50.6 328 101.3 S475 250.7 682 48.0" fill="none" stroke-width="0.9"/><path d="M-40 132.2 C150 265.2 215 48.4 328 100.0 S475 247.5 682 45.5" fill="none" stroke-width="0.9"/><path d="M-40 134.6 C150 263.7 215 46.2 328 98.6 S475 244.3 682 43.0" fill="none" stroke-width="0.9"/><path d="M-40 137.0 C150 262.1 215 44.0 328 97.3 S475 241.1 682 40.6" fill="none" stroke-width="0.9"/><path d="M-40 139.3 C150 260.5 215 41.8 328 96.0 S475 238.0 682 38.1" fill="none" stroke-width="1.45"/><path d="M-40 141.7 C150 258.9 215 39.6 328 94.6 S475 234.8 682 35.6" fill="none" stroke-width="0.9"/><path d="M-40 144.1 C150 257.3 215 37.4 328 93.3 S475 231.6 682 33.1" fill="none" stroke-width="0.9"/><path d="M-40 146.5 C150 255.7 215 35.2 328 91.9 S475 228.5 682 30.6" fill="none" stroke-width="0.9"/><path d="M-40 148.9 C150 254.1 215 33.0 328 90.6 S475 225.3 682 28.1" fill="none" stroke-width="0.9"/><path d="M-40 151.3 C150 252.6 215 30.9 328 89.2 S475 222.1 682 25.6" fill="none" stroke-width="0.9"/><path d="M-40 153.7 C150 251.0 215 28.7 328 87.9 S475 219.0 682 23.1" fill="none" stroke-width="1.45"/><path d="M-40 156.1 C150 249.4 215 26.5 328 86.6 S475 215.8 682 20.7" fill="none" stroke-width="0.9"/><path d="M-40 158.5 C150 247.8 215 24.3 328 85.2 S475 212.6 682 18.2" fill="none" stroke-width="0.9"/><path d="M-40 160.9 C150 246.2 215 22.1 328 83.9 S475 209.4 682 15.7" fill="none" stroke-width="0.9"/><path d="M-40 163.2 C150 244.6 215 19.9 328 82.5 S475 206.3 682 13.2" fill="none" stroke-width="0.9"/><path d="M-40 165.6 C150 243.0 215 17.7 328 81.2 S475 203.1 682 10.7" fill="none" stroke-width="0.9"/><path d="M-40 168.0 C150 241.5 215 15.5 328 79.9 S475 199.9 682 8.2" fill="none" stroke-width="1.45"/><path d="M-40 170.4 C150 239.9 215 13.3 328 78.5 S475 196.8 682 5.7" fill="none" stroke-width="0.9"/><path d="M-40 172.8 C150 238.3 215 11.1 328 77.2 S475 193.6 682 3.2" fill="none" stroke-width="0.9"/><path d="M-40 175.2 C150 236.7 215 8.9 328 75.8 S475 190.4 682 0.8" fill="none" stroke-width="0.9"/><path d="M-40 177.6 C150 235.1 215 6.7 328 74.5 S475 187.2 682 -1.7" fill="none" stroke-width="0.9"/><path d="M-40 180.0 C150 233.5 215 4.5 328 73.1 S475 184.1 682 -4.2" fill="none" stroke-width="0.9"/><path d="M-40 182.4 C150 232.0 215 2.3 328 71.8 S475 180.9 682 -6.7" fill="none" stroke-width="1.45"/><path d="M-40 184.8 C150 230.4 215 0.1 328 70.5 S475 177.7 682 -9.2" fill="none" stroke-width="0.9"/><path d="M-40 187.1 C150 228.8 215 -2.1 328 69.1 S475 174.6 682 -11.7" fill="none" stroke-width="0.9"/><path d="M-40 189.5 C150 227.2 215 -4.3 328 67.8 S475 171.4 682 -14.2" fill="none" stroke-width="0.9"/><path d="M-40 191.9 C150 225.6 215 -6.5 328 66.4 S475 168.2 682 -16.7" fill="none" stroke-width="0.9"/><path d="M-40 194.3 C150 224.0 215 -8.7 328 65.1 S475 165.0 682 -19.1" fill="none" stroke-width="0.9"/><path d="M-40 196.7 C150 222.4 215 -10.9 328 63.8 S475 161.9 682 -21.6" fill="none" stroke-width="1.45"/><path d="M-40 199.1 C150 220.9 215 -13.0 328 62.4 S475 158.7 682 -24.1" fill="none" stroke-width="0.9"/><path d="M-40 201.5 C150 219.3 215 -15.2 328 61.1 S475 155.5 682 -26.6" fill="none" stroke-width="0.9"/><path d="M-40 203.9 C150 217.7 215 -17.4 328 59.7 S475 152.4 682 -29.1" fill="none" stroke-width="0.9"/><path d="M-40 206.3 C150 216.1 215 -19.6 328 58.4 S475 149.2 682 -31.6" fill="none" stroke-width="0.9"/><path d="M-40 208.7 C150 214.5 215 -21.8 328 57.0 S475 146.0 682 -34.1" fill="none" stroke-width="0.9"/><path d="M-40 211.0 C150 212.9 215 -24.0 328 55.7 S475 142.9 682 -36.6" fill="none" stroke-width="1.45"/><path d="M-40 213.4 C150 211.3 215 -26.2 328 54.4 S475 139.7 682 -39.0" fill="none" stroke-width="0.9"/><path d="M-40 215.8 C150 209.8 215 -28.4 328 53.0 S475 136.5 682 -41.5" fill="none" stroke-width="0.9"/><path d="M-40 218.2 C150 208.2 215 -30.6 328 51.7 S475 133.3 682 -44.0" fill="none" stroke-width="0.9"/><path d="M-40 220.6 C150 206.6 215 -32.8 328 50.3 S475 130.2 682 -46.5" fill="none" stroke-width="0.9"/><path d="M-40 223.0 C150 205.0 215 -35.0 328 49.0 S475 127.0 682 -49.0" fill="none" stroke-width="0.9"/></g></svg>
+<div class="brand"><svg aria-hidden="true" fill="none" viewBox="0 0 32 32"><path d="M24 7C18 1 5 6 5 16s12 14 18 9c6-5 3-13-3-13-8 0-7 10-14 10" stroke="currentColor" stroke-width="3.1" stroke-linecap="round"/><circle cx="25" cy="7" r="2.7" fill="currentColor"/></svg>OmniFlow<span class="ver">离线预览</span></div>
+<h1>应用体验室</h1>
+<p>九款应用均可单独试用。浏览器摘录可用 JSON 文件导入笔记，其余跨应用操作为模拟。</p>
+</section>
+<nav aria-label="筛选应用">
+<div class="filters"><button aria-pressed="true">全部</button><button>查找阅读</button><button>记录整理</button><button>媒体工具</button></div>
+<label class="find"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><input type="search" placeholder="查找应用或功能" aria-label="查找应用" autocomplete="off"></label>
+</nav>
+<div id="grid"><article data-status="可试用" data-group="查找阅读" data-keywords="搜索 相机 权限 快捷方式" style="--accent:#24654c">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><h2>Search <small>统一搜索</small></h2></header>
+        <p>输入 xj 找相机，再选拍照快捷方式。</p>
+        <footer><span>拼音与指定来源</span><a href="./search/index.html" aria-label="打开演示 · Search">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="查找阅读" data-keywords="浏览器 网页 书签 摘录 JSON 导出" style="--accent:#325e9b">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 8l-3 6-6 3 3-6z"/></svg><h2>Browser <small>浏览器</small></h2></header>
+        <p>搜索“松林”，进入阅读模式并导出摘录。</p>
+        <footer><span>示例网页与标签</span><a href="./browser/index.html" aria-label="打开演示 · Browser">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="媒体工具" data-keywords="媒体 音频 视频 播放 下载" style="--accent:#995031">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12 M8 3v18 M12 8v8 M16 5v14 M20 9v6"/></svg><h2>Media <small>媒体</small></h2></header>
+        <p>模拟播放、调整队列，处理离线任务。</p>
+        <footer><span>模拟播放与下载</span><a href="./media/index.html" aria-label="打开演示 · Media">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="记录整理" data-keywords="笔记 新建 自建 标签 编辑 记录 摘录 JSON 导入" style="--accent:#886323">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v13l-5 5H5z M14 21v-5h5 M8 8h8 M8 12h5"/></svg><h2>Notes <small>笔记</small></h2></header>
+        <p>新建笔记，或预览并确认导入浏览器摘录。</p>
+        <footer><span>草稿与归档</span><a href="./notes/index.html" aria-label="打开演示 · Notes">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="记录整理" data-keywords="待办 行程 清单 任务" style="--accent:#197b74">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4L21 4 M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10"/></svg><h2>Todo <small>待办</small></h2></header>
+        <p>拆分今日任务，完成后试试撤销。</p>
+        <footer><span>日期与子任务</span><a href="./todo/index.html" aria-label="打开演示 · Todo">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="查找阅读" data-keywords="订阅 文章 阅读 刷新 离线" style="--accent:#b95325">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4a16 16 0 0 1 16 16M4 10a10 10 0 0 1 10 10M7 18a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0"/></svg><h2>RSS <small>订阅</small></h2></header>
+        <p>在“海岸来信”里阅读并收藏文章。</p>
+        <footer><span>固定样例订阅源</span><a href="./rss/index.html" aria-label="打开演示 · RSS">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="记录整理" data-keywords="资料助手 人工智能 选材 摘要 整理" style="--accent:#71589d">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3Z M19 2v6M16 5h6"/></svg><h2>AI <small>资料助手</small></h2></header>
+        <p>勾选资料，核对原文后生成模拟摘要。</p>
+        <footer><span>本地模拟整理</span><a href="./ai/index.html" aria-label="打开演示 · AI">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="媒体工具" data-keywords="桌面 小部件 组件 快照 来源" style="--accent:#346c87">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8v9H3zM15 4h6v5h-6zM15 13h6v7h-6zM3 17h8v3H3z"/></svg><h2>Home <small>桌面</small></h2></header>
+        <p>挑选桌面组件，预览布局并保存。</p>
+        <footer><span>网格与模拟来源</span><a href="./home/index.html" aria-label="打开演示 · Home">打开<span>演示</span></a></footer></article>
+<article data-status="可试用" data-group="媒体工具" data-keywords="动作 快捷指令 自动化 批量" style="--accent:#89465a">
+        <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h14m-4-4 4 4-4 4 M21 18H7m4 4-4-4 4-4"/></svg><h2>Actions <small>动作</small></h2></header>
+        <p>逐项核对动作，查看成功或拒绝回执。</p>
+        <footer><span>模拟执行与依赖检查</span><a href="./actions/index.html" aria-label="打开演示 · Actions">打开<span>演示</span></a></footer></article></div>
+<p id="empty" role="status" hidden>未找到匹配的应用。<button>清除筛选</button></p>
+<div class="meta"><span>已接入 9 / 9</span><span>使用浏览器后退可返回列表。演示使用样例数据，不会启动真实应用。</span></div>
+</main>
+<script>
+const field=document.querySelector('input'),buttons=[...document.querySelectorAll('nav button')],cards=[...document.querySelectorAll('article')];
+function filter(active){
+  for(const b of buttons)b.setAttribute('aria-pressed',String(b===active));
+  const q=field.value.trim().toLowerCase();
+  for(const card of cards){
+    const match=(card.textContent+' '+card.dataset.keywords).toLowerCase().includes(q);
+    card.hidden=!match||(active!==buttons[0]&&card.dataset.group!==active.textContent);
+  }
+  document.querySelector('#empty').hidden=cards.some(card=>!card.hidden);
+}
+for(const button of buttons)button.onclick=()=>filter(button);
+field.oninput=()=>filter(document.querySelector('nav [aria-pressed=true]'));
+field.onkeydown=e=>{
+  if(e.isComposing||e.key!=='Enter')return;
+  const matches=cards.filter(c=>!c.hidden);
+  if(matches.length===1)matches[0].querySelector('a').click();
+};
+document.querySelector('#empty button').onclick=()=>{field.value='';filter(buttons[0]);field.focus()};
+document.querySelector('#grid').addEventListener('click',e=>{
+  const link=e.target.closest('a');
+  if(!link)return;
+  try{history.replaceState({status:buttons.findIndex(b=>b.getAttribute('aria-pressed')==='true'),query:field.value},'')}catch{}
+});
+window.addEventListener('pageshow',()=>{
+  const state=history.state;
+  if(typeof state?.query==='string')field.value=state.query;
+  filter(buttons[state?.status]||buttons[0]);
+});
+</script>
+</body>
+</html>

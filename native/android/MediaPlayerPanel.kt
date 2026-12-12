@@ -173,7 +173,13 @@ internal class MediaPlayerPanel(
         audioReturnWeb.visibility = View.GONE
         timeline.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar) { dragging = true; removeCallbacks(hideControls) }
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) = Unit
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                // Keyboard and accessibility actions have no touch-up callback.
+                if (fromUser && !dragging && seekBar.isEnabled) {
+                    seek(progress)
+                    showControls()
+                }
+            }
             override fun onStopTrackingTouch(seekBar: SeekBar) { dragging = false; seek(seekBar.progress); scheduleHide() }
         })
     }
@@ -520,7 +526,9 @@ internal class AudioPlayerSurface(
 
         progress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) = Unit
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser && !dragging && bar.isEnabled) seek(value)
+            }
             override fun onStopTrackingTouch(bar: SeekBar) { dragging = false; seek(bar.progress) }
         })
     }

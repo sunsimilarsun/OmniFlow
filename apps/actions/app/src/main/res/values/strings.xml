@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OmniFlow Actions</string>
+    <string name="share_title">选择接收纯文本的应用</string>
+    <string name="process_text">用 Actions 整理</string>
+    <string name="original_hint">输入文字，或长按粘贴</string>
+    <string name="example">填入示例</string>
+    <string name="cancel">取消</string>
+    <string name="preview">预览结果</string>
+    <string name="library">流程库</string>
+    <string name="undo">撤销</string>
+    <string name="redo">重做</string>
+    <string name="history">本地记录</string>
+    <string name="add_step">添加步骤</string>
+    <string name="save">保存流程</string>
+    <string name="return_editor">返回编辑</string>
+    <string name="share">分享结果</string>
+    <string name="confirm_share">打开系统分享</string>
+    <string name="replace">替换原文</string>
+    <string name="empty_flow">还没有步骤，点「添加步骤」开始。</string>
+    <string name="empty_history">尚无本地记录</string>
+    <string name="unavailable">本地存储暂不可用，原文和流程仍留在页面上。</string>
+    <string name="original">原文</string>
+    <string name="expand">展开原文对照</string>
+    <string name="collapse">收起原文</string>
+</resources>

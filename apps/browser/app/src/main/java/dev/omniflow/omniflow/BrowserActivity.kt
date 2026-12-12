@@ -164,6 +164,7 @@ class BrowserActivity : Activity() {
     private var pendingMediaSave: PendingMediaSave? = null
     private var mediaSaveProgress: AlertDialog? = null
     private var readerPanel: View? = null
+    private val readerExport = BrowserReaderExport(this, ::showMessage, ::saveReaderClip)
     private var readerRequestId = 0
     private var pendingExplicitReader = false
     private var readerFontSp = 18f
@@ -1321,6 +1322,10 @@ class BrowserActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == BrowserReaderExport.REQUEST) {
+            readerExport.onResult(resultCode, data)
+            return
+        }
         if (requestCode == PICK_USER_SCRIPT) {
             if (resultCode == RESULT_OK) importUserScript(runCatching { data?.data }.getOrNull())
             return
@@ -1654,7 +1659,7 @@ class BrowserActivity : Activity() {
             showMessage("导出期间脚本已改变；未写入旧预览内容，请重新导出")
             return
         }
-        runScriptDocumentIo({
+        runDocumentIo({
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val stream = contentResolver.openOutputStream(uri, "wt")
                 ?: error("文件无法写入")
@@ -1669,12 +1674,16 @@ class BrowserActivity : Activity() {
         }
     }
 
-    private fun <T> runScriptDocumentIo(operation: () -> T, completed: (Result<T>) -> Unit) {
+    private fun <T> runDocumentIo(
+        operation: () -> T,
+        progress: String = "正在处理所选脚本文档…",
+        completed: (Result<T>) -> Unit
+    ) {
         if (scriptDocumentTask?.isDone == false) {
             showMessage("正在等待文档提供器，请稍后再试"); return
         }
         val generation = ++scriptDocumentGeneration
-        showMessage("正在处理所选脚本文档…")
+        showMessage(progress)
         try {
             scriptDocumentTask = scriptDocumentWorker.submit {
                 val outcome = runCatching(operation)
@@ -1995,7 +2004,7 @@ class BrowserActivity : Activity() {
         if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) {
             showMessage("文件选择器未返回受支持的 content URI"); return
         }
-        runScriptDocumentIo({
+        runDocumentIo({
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val fileName = (userScriptFileName(uri) ?: uri.lastPathSegment)
                 ?.take(160) ?: throw IllegalArgumentException("无法确认文件名；只接受 .js / .user.js")
@@ -2167,14 +2176,28 @@ class BrowserActivity : Activity() {
                     return@evaluateJavascript
                 }
                 val title = json.optString("title").ifBlank { tab.title }.take(300)
-                presentReader(title, text)
+                presentReader(title, text, BrowserAdBlockPolicy.hostOf(startUrl))
             } catch (error: Exception) {
                 showMessage("阅读模式不可用：" + (error.message ?: "网页返回格式无效"))
             }
         }
     }
 
-    private fun presentReader(title: String, plainText: String) {
+    private fun saveReaderClip(uri: Uri, clip: BrowserReaderClip) {
+        runDocumentIo({
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val stream = contentResolver.openOutputStream(uri, "wt") ?: error("No output stream")
+            stream.use {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                it.write(clip.json.toByteArray(Charsets.UTF_8))
+                it.flush()
+            }
+        }, getString(R.string.browser_clip_writing)) { result ->
+            showMessage(getString(if (result.isSuccess) R.string.browser_clip_saved else R.string.browser_clip_failed))
+        }
+    }
+
+    private fun presentReader(title: String, plainText: String, host: String?) {
         dismissReader()
         val panel = ScrollView(this).apply {
             setBackgroundColor(Color.rgb(251, 249, 242))
@@ -2219,6 +2242,13 @@ class BrowserActivity : Activity() {
             setTextColor(Color.rgb(23, 72, 71))
             setPadding(0, dp(16), 0, dp(16))
         })
+        readerExport.bind(body, title, host)
+        content.addView(TextView(this).apply {
+            setText(R.string.browser_clip_hint)
+            textSize = 14f
+            setTextColor(Color.rgb(53, 92, 82))
+            setPadding(0, 0, 0, dp(12))
+        })
         content.addView(body)
         panel.addView(content)
         webContainer.addView(panel, FrameLayout.LayoutParams(
@@ -2231,6 +2261,7 @@ class BrowserActivity : Activity() {
     private fun dismissReader() {
         readerRequestId++
         val panel = readerPanel ?: return
+        readerExport.clear()
         if (this::webContainer.isInitialized) webContainer.removeView(panel)
         readerPanel = null
     }

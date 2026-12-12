@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>海岸来信</title>
+    <description>海边小城的风物与日常</description>
+    <link>https://coast.example.invalid/</link>
+    <item>
+      <guid isPermaLink="false">urn:sample:001</guid>
+      <title>沿着海岸，等灯塔亮起</title>
+      <link>https://coast.example.invalid/light</link>
+      <pubDate>Sat, 12 Dec 2026 10:24:00 +0800</pubDate>
+      <description>从旧码头到白崖，灯火勾出小城入夜的顺序。</description>
+      <content:encoded><![CDATA[下午四点，鱼市已经收摊了。最后一辆小货车开出码头，车厢里的碎冰落在路上，留下一串慢慢变小的水印。我沿着它们往西走，直到闻见松针被晒暖的味道。
+
+地图上，旧码头和灯塔之间只有一道细线。真正走起来，却要经过两片石滩、一排避风的房子，还有一座能听见潮水在脚底打转的小桥。
+
+桥那头有间修船铺。老师傅正给一只蓝色木船补漆，刷子擦过船舷，声音很轻。我问他灯塔几点亮，他没有看表，只抬手指了指海面上的白帆。
+
+“等那几条船都回来了，就差不多了。”
+
+我坐在白崖下面，数着帆船一条条消失在防波堤后面。傍晚的光把远山一层层压平，海水却渐渐有了纹路。近处是松石绿，再往外一点，已经变成了墨蓝。
+
+灯塔亮起来的时候，鱼市门口的路灯还没开。白光扫过松树梢，擦着水面伸向海湾。回头望去，修船铺的窗户、面包房的招牌、坡顶人家的厨房，依次亮了起来。
+
+回程走的还是那三公里。没有地图上的新标记，我却已经记住了这座小城的几个时刻。]]></content:encoded>
+    </item>
+    <item>
+      <guid isPermaLink="false">urn:sample:002</guid>
+      <title>把潮水的来去画在明信片上</title>
+      <link>https://coast.example.invalid/tide</link>
+      <pubDate>Fri, 11 Dec 2026 13:12:00 +0800</pubDate>
+      <description>十五天里，同一块礁石露出水面的时间每天都不一样。</description>
+      <content:encoded><![CDATA[邮局门口有一摞空白明信片。我买了十五张，每天下午坐在同一个台阶上，给远方的朋友画一小片海。
+
+第一天，近处的礁石看起来像一只蹲着的猫。第三天，它的背已经被浪花遮住了。到第六天，画面上只剩下两道很浅的白线。
+
+我把日期写在左下角，把画画的时间记在右边。朋友收到第九张时，回信问我海边是不是刚下过一场大雨。
+
+最后一天，礁石又露出了熟悉的轮廓。我把十五幅画按顺序铺在桌上，才发现自己无意中画了一本翻页动画。]]></content:encoded>
+    </item>
+    <item>
+      <guid isPermaLink="false">urn:sample:003</guid>
+      <title>夜航归来，港口的三种蓝</title>
+      <link>https://coast.example.invalid/dusk</link>
+      <pubDate>Wed, 09 Dec 2026 07:20:00 +0800</pubDate>
+      <description>在最后一班渡轮上看暮色落下，水、天和船舷渐渐分开。</description>
+      <content:encoded>离岸的时候，天和水还是连在一起的。站在甲板上望过去，只有远处一条白色的航迹，替它们划出短短的边界。
+
+渡轮转过东岬，第一盏航标灯亮了。天空从灰蓝变成了带一点紫的蓝，近处的水却越来越深，像一块刚刚浸湿的布。
+
+船舱里的灯照上来，脚边的栏杆突然显出鲜亮的钴蓝。我这才发现，一路扶着的这段铁栏杆，最近刚刚重新刷过漆。</content:encoded>
+    </item>
+  </channel>
+</rss>

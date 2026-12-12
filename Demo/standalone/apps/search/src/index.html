@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#143e37">
+  <title>OmniFlow Search · 统一搜索</title>
+  <style>/* INLINE_STYLE */</style>
+</head>
+<body>
+  <header class="appbar"><div class="bar-inner">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>OmniFlow <b>Search</b></span></div>
+    <div class="bar-actions"><span class="offline"><i aria-hidden="true"></i>离线演示</span><button type="button" class="mobile-examples icon-button" id="show-examples" aria-label="查看搜索示例" title="搜索示例"></button><button type="button" class="icon-button" id="manage-permissions" aria-label="权限与范围" title="权限与范围"></button></div>
+  </div></header>
+  <main class="shell">
+    <section id="workspace" class="workbench" aria-label="搜索工作台">
+      <header class="mast">
+        <div class="mast-copy"><h1>统一搜索</h1><p>输入即查本机，点底栏用指定来源搜索。</p></div>
+        <form id="query-form" role="search" autocomplete="off"><button type="button" id="default-run"></button>
+          <label for="query" class="sr-only">搜索关键词</label>
+          <input id="query" type="text" spellcheck="false" placeholder="搜应用、拼音或设置" enterkeyhint="search" autocomplete="off" maxlength="8192" aria-controls="results" aria-describedby="query-help" aria-keyshortcuts="Control+k Meta+k">
+          <span id="query-help" class="sr-only">上下键选择结果，回车打开。输入 @ 指定来源。</span>
+          <button type="button" id="pick-source" class="field-action" aria-label="用 @ 指定来源" title="用 @ 指定来源"></button>
+          <button type="button" id="clear-query" class="field-action" aria-label="清空关键词" hidden></button>
+          <button id="submit-query" type="submit" aria-label="提交搜索" title="提交搜索"></button>
+        </form>
+      </header>
+      <nav id="scopes" aria-label="本机结果分类"></nav>
+      <div id="result-scroll" tabindex="-1"><div id="results"></div></div>
+      <footer class="dock">
+        <div class="dock-caption"><h2 id="dock-title">即时搜索</h2><button type="button" id="current-default"></button></div>
+        <div class="dock-row">
+          <div id="dock-sources"></div>
+          <button type="button" class="dock-manage" id="manage-sources" aria-label="来源管理"></button>
+        </div>
+      </footer>
+    </section>
+    <section id="management" aria-label="搜索管理" hidden></section>
+    <aside id="guide" aria-label="演示工具">
+      <section class="side-card examples-card"><div class="section-intro"><div class="sidebar-icon" id="example-icon"></div><h2>搜索示例</h2></div><p class="section-sub">点选填入搜索框，上下键选结果，回车打开。</p><div id="examples"></div></section>
+      <section class="side-card permission-card"><div class="section-intro"><div class="sidebar-icon" id="access-icon"></div><h2>检索范围</h2></div><div id="access-summary"></div><button class="text-link" id="open-permissions">管理权限与范围 <span aria-hidden="true">→</span></button></section>
+    </aside>
+  </main>
+  <div class="sr-only" role="status" aria-live="polite" id="announcer"></div>
+  <dialog id="overlay" aria-labelledby="dialog-title"><div id="dialog-body"></div></dialog>
+  <script>/* INLINE_ENGINE */</script>
+  <script>/* INLINE_MANAGEMENT */</script>
+  <script>/* INLINE_ICONS */</script>
+  <script>/* INLINE_UI */</script>
+</body>
+</html>

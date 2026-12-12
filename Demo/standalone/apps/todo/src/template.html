@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#fbfcf9">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>OmniFlow Todo · 任务清单</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23153f36'/%3E%3Cpath d='M10 21l7 7 14-16' fill='none' stroke='%23c4f38a' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <style>/*__STYLE__*/</style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到任务区</a>
+  <div class="app">
+    <aside class="rail" aria-label="Todo 导航">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>OmniFlow <b>Todo</b></span></div>
+      <div class="phone-tools">
+        <button class="icon-btn" data-do="search" aria-label="搜索任务" data-icon="search"></button>
+        <button class="icon-btn" data-do="info" aria-label="演示说明" data-icon="info"></button>
+      </div>
+      <div class="wide-nav">
+        <button class="new-btn primary" data-do="new" aria-keyshortcuts="N"><span data-icon="plus"></span>新建任务<kbd>N</kbd></button>
+        <nav id="views" aria-label="任务视图"></nav>
+        <div class="lists-head"><h2>我的清单</h2><button class="icon-btn" data-do="add-list" aria-label="新建清单" title="新建清单" data-icon="plus"></button></div>
+        <nav id="lists" aria-label="我的清单"></nav>
+      </div>
+      <button class="offline" data-do="info"><span data-icon="device"></span><span id="kind">离线演示</span><span data-icon="info"></span></button>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div id="warning" role="alert" hidden></div>
+      <div class="heading">
+        <div class="heading-copy" id="headline"></div>
+        <button class="find-btn" data-do="search" aria-keyshortcuts="/" aria-label="搜索任务"><span data-icon="search"></span>搜索任务<kbd>/</kbd></button>
+      </div>
+      <section id="hero" aria-label="任务进度">
+        <div class="art" aria-hidden="true"><!--__SCENE__--></div>
+        <div class="summary" id="summary"></div>
+      </section>
+      <div id="content"></div>
+      <noscript>请开启 JavaScript 后使用离线任务清单。</noscript>
+    </main>
+  </div>
+  <nav class="dock" id="dock" aria-label="底部导航"></nav>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script>/*__APP__*/</script>
+</body>
+</html>
