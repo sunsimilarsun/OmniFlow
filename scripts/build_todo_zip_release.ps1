@@ -5,6 +5,9 @@ param(
   [string]$FlutterSdk = 'D:\Android\Flutter\flutter-3.35.7',
   [string]$AndroidSdk = 'D:\Android\Sdk',
   [int]$ModuleVersion = 1,
+  [string]$CoreApk = '',
+  [string]$ExpectedCoreSha256 = '',
+  [ValidateSet('production', 'local-test')][string]$SigningPurpose = 'production',
   [switch]$RunTests
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +26,7 @@ if ($ModuleVersion -lt 1) { throw 'ModuleVersion must be positive' }
 if (-not (Test-Path -LiteralPath $env:OMNIFLOW_RELEASE_KEYSTORE -PathType Leaf)) {
   throw 'Release keystore file is missing'
 }
-if ([IO.Path]::GetFileName($env:OMNIFLOW_RELEASE_KEYSTORE) -eq 'debug.keystore') {
+if ($SigningPurpose -eq 'production' -and [IO.Path]::GetFileName($env:OMNIFLOW_RELEASE_KEYSTORE) -eq 'debug.keystore') {
   throw 'Debug keystore is not a production identity'
 }
 if (-not (Test-Path -LiteralPath $D8Jar -PathType Leaf)) { throw 'D8 compiler is missing' }
@@ -32,6 +35,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $AndroidSdk 'platforms/android-36/an
 }
 if (Test-Path -LiteralPath $Output) { throw 'Output must be a fresh directory' }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if ($CoreApk) {
+  if (-not (Test-Path -LiteralPath $CoreApk -PathType Leaf)) { throw 'Existing Core APK missing' }
+  $CoreApk = [IO.Path]::GetFullPath($CoreApk)
+  if ($ExpectedCoreSha256 -and (Get-FileHash -LiteralPath $CoreApk -Algorithm SHA256).Hash -ne $ExpectedCoreSha256) {
+    throw 'Existing Core APK does not match ExpectedCoreSha256'
+  }
+}
+if (-not $CoreApk -and $SigningPurpose -eq 'local-test') { throw 'Local-test ZIP build requires an existing Core APK' }
 $env:Path = (Join-Path $FlutterSdk 'bin') + ';' + $env:Path
 function Invoke-Checked([scriptblock]$Action) {
   & $Action
@@ -44,9 +55,9 @@ $todo = Join-Path $Output 'todo-project'
 $logFile = Join-Path $Output 'todo-release-build.log'
 Start-Transcript -LiteralPath $logFile | Out-Null
 try {
-  Invoke-Checked {
+  if (-not $CoreApk) { Invoke-Checked {
     & $Python (Join-Path $root 'tools/stage_core_profile.py') --root $root --output $core --release-signing production
-  }
+  } }
   Invoke-Checked {
     & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module todo --output $todo
   }
@@ -54,28 +65,45 @@ try {
     Invoke-Checked {
       & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_todo_zip_delivery.py' -v
     }
+    $testSources = Join-Path $todo 'android/feature/src/test/kotlin/dev/omniflow/omniflow'
+    New-Item -ItemType Directory -Force $testSources | Out-Null
+    foreach ($name in @('TodoFileStoreTest.kt', 'NativeTodoSearchTest.kt')) {
+      Copy-Item -LiteralPath (Join-Path $root "native/android/test/$name") -Destination $testSources
+    }
+    Add-Content -LiteralPath (Join-Path $todo 'android/feature/build.gradle.kts') -Value @'
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+}
+android { testOptions { unitTests.isIncludeAndroidResources = true } }
+'@
   }
-  foreach ($project in @($core, $todo)) {
+  $projects = if ($CoreApk) { @($todo) } else { @($core, $todo) }
+  foreach ($project in $projects) {
     Push-Location $project
     try { Invoke-Checked { & flutter pub get } } finally { Pop-Location }
   }
   Push-Location (Join-Path $todo 'android')
   try {
+    if ($RunTests) {
+      Invoke-Checked { & .\gradlew.bat ':feature:testDebugUnitTest' '--no-daemon' '--console=plain' }
+    }
     Invoke-Checked {
       & .\gradlew.bat ':feature:assembleRelease' ':core:assembleRelease' '--no-daemon' '--console=plain'
     }
   } finally { Pop-Location }
-  Push-Location $core
+  if (-not $CoreApk) { Push-Location $core
   try {
     Invoke-Checked {
       & flutter build apk --release --target lib/main_core.dart --target-platform android-arm64 --split-debug-info (Join-Path $Output 'symbols')
     }
-  } finally { Pop-Location }
+  } finally { Pop-Location } }
   $artifacts = Join-Path $Output 'artifacts'
   New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
   $apk = Join-Path $artifacts 'OmniFlow-Core-arm64-release.apk'
   $zip = Join-Path $artifacts 'OmniFlow-Todo.zip'
-  $originalApk = Join-Path $core 'build/app/outputs/flutter-apk/app-release.apk'
+  $originalApk = if ($CoreApk) { $CoreApk } else { Join-Path $core 'build/app/outputs/flutter-apk/app-release.apk' }
   if (-not (Test-Path -LiteralPath $originalApk -PathType Leaf)) {
     throw 'Built Core APK is unavailable'
   }
@@ -92,11 +120,11 @@ try {
   if (-not $buildTools) { throw 'Android Build Tools unavailable' }
   $aapt = Join-Path $buildTools.FullName 'aapt.exe'
   $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
-  Invoke-Checked {
+  if (-not $CoreApk) { Invoke-Checked {
     & $Python (Join-Path $root 'tools/verify_core_release.py') --root $root --project $core --apk $apk --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'core-release-info.json')
-  }
+  } }
   Invoke-Checked {
-    & $Python (Join-Path $root 'tools/verify_todo_release_pair.py') --apk $apk --module-zip $zip --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'todo-release-info.json')
+    & $Python (Join-Path $root 'tools/verify_todo_release_pair.py') --apk $apk --module-zip $zip --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'todo-release-info.json') --signing-purpose $SigningPurpose
   }
   Invoke-Checked {
     & $Python (Join-Path $root 'tools/verify_zip_binary_compatibility.py') --core $apk --module $zip --output (Join-Path $Output 'todo-binary-info.json')
