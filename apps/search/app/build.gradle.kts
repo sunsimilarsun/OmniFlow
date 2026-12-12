@@ -14,7 +14,8 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 37
+        // Test-package upgrade compatibility for paired repeats. Search behavior remains code37/c2e538a5.
+        versionCode = if (searchPerf) 38 else 37
         versionName = "0.26.18-dev"
         if (searchPerf) applicationId = "dev.omniflow.search.perftest"
     }

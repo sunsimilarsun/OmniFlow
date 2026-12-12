@@ -943,6 +943,22 @@ class SearchMainActivity : Activity() {
                 resultCardIsDisplayed(it.view) && it.view.isEnabled
             }?.view else null
         }
+        if (SearchQueryTelemetry.listener != null) {
+            SearchQueryTelemetry.watchDraw(generation, root, "desired_result_draw") {
+                if (currentResult(raw, generation)) resultCards.values.firstOrNull {
+                    resultCardIsDisplayed(it.view) && it.view.isEnabled &&
+                        SearchQueryTelemetry.desiredResult?.invoke(it.signature.item) == true
+                }?.view else null
+            }
+            SearchQueryTelemetry.watchDraw(generation, root, "first_screen_icons_draw") {
+                if (!currentResult(raw, generation)) null else {
+                    val rect = android.graphics.Rect()
+                    val visible = resultCards.values.filter { it.view.isShown && it.view.getGlobalVisibleRect(rect) }
+                    visible.firstOrNull()?.view?.takeIf { presentationComplete && visible.all { it.realIconReady } }
+                }
+            }
+            if (safe.pendingSources.isEmpty()) SearchQueryTelemetry.stage(generation, "all_sources_complete")
+        }
         reconcileInitialPermissionRead()
     }
 
@@ -1170,6 +1186,7 @@ class SearchMainActivity : Activity() {
             resultCards[key] = binding
             reconcile()
         }, complete = {
+            if (pendingSources.isEmpty()) SearchQueryTelemetry.stage(queryGeneration, "all_results_bound")
             boundRows = rows
             resultFooterStart = panel.results.childCount
             renderResultFooter(raw, parsed, items, status, staticReadFailed, visible.isEmpty(), pageIssues, pendingSources)
@@ -1761,7 +1778,7 @@ class SearchMainActivity : Activity() {
         panel.finishSources { showDiagnostics() }
     }
 
-    private fun loadSourceIcon(rule: NativeRouteStore.Rule, image: ImageView, epoch: Long) {
+    private fun loadSourceIcon(rule: NativeRouteStore.Rule, image: ImageView, epoch: Long, binding: SearchResultCardBinding? = null) {
         val value = appearance.sourceIcons[rule.id] ?: if (rule.packageName != null)
             "app:" + rule.packageName else sourceGlyph(rule)
         val spec = SourceIconSpec.parse(value)
@@ -1769,6 +1786,7 @@ class SearchMainActivity : Activity() {
             val drawable = OmniGlyph(requireNotNull(spec.resource), OmniPalette.current(this, appearance.theme).accent)
             if (image === panel.selectedIconView) panel.setSelectedIconDrawable(drawable)
             else image.setImageDrawable(drawable)
+            binding?.realIconReady = true
             return
         }
         if (spec == null || spec.kind !in setOf("app", "pack")) return
@@ -1778,6 +1796,7 @@ class SearchMainActivity : Activity() {
                 val drawable = BitmapDrawable(resources, bitmap)
                 if (image === panel.selectedIconView) panel.setSelectedIconDrawable(drawable)
                 else image.setImageDrawable(drawable)
+                binding?.realIconReady = true
             }
         }
     }
@@ -1785,23 +1804,26 @@ class SearchMainActivity : Activity() {
     private fun bindResultIcon(item: NativeLocalSearch.Item, image: ImageView, binding: SearchResultCardBinding? = null) {
         item.configuredRule?.let { rule ->
             // A configured shortcut uses the same icon override as its management entry and Dock.
-            loadSourceIcon(rule, image, iconGeneration)
+            loadSourceIcon(rule, image, iconGeneration, binding)
             return
         }
-        val pkg = item.packageName ?: return
+        val pkg = item.packageName ?: run { binding?.realIconReady = true; return }
         val epoch = presentationGeneration
         fun currentIcon() = if (binding == null) epoch == presentationGeneration
             else binding.active && resumedForInput
         var shortcutApplied = false
         NativeSearchIconResolver.load(applicationContext, "app:" + pkg, pkg,
             item.componentName, dp(32), OmniPalette.current(this, appearance.theme).accent) { bmp ->
-            if (bmp != null && !shortcutApplied && currentIcon() && image.isAttachedToWindow)
+            if (bmp != null && !shortcutApplied && currentIcon() && image.isAttachedToWindow) {
                 image.setImageDrawable(BitmapDrawable(resources, bmp))
+                if (item.kind != "shortcut") binding?.realIconReady = true
+            }
         }?.let { resultIconJobs.add(it); binding?.iconJobs?.add(it) }
         if (item.kind == "shortcut" && item.shortcutId != null) {
             SearchShortcutIcons.load(applicationContext, pkg, item.shortcutId, dp(32)) { bmp ->
                 if (bmp != null && currentIcon() && image.isAttachedToWindow) {
                     shortcutApplied = true
+                    binding?.realIconReady = true
                     image.setImageDrawable(BitmapDrawable(resources, bmp))
                 }
             }

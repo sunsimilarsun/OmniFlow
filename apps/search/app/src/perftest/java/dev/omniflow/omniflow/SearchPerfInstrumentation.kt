@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,7 +44,8 @@ class SearchPerfInstrumentation : Instrumentation() {
             val mode = arguments.getString("mode", "warm")
             val inputMode = arguments.getString("inputMode", "replace")
             require(mode in setOf("warm", "process_cold"))
-            require(inputMode in setOf("replace", "append", "backspace"))
+            require(inputMode in setOf("replace", "append", "backspace", "compose", "commit", "correct"))
+            val multiSource = arguments.getString("sources", "apps") == "multi"
             val iterations = arguments.getString("iterations", "30").toInt()
             val warmup = arguments.getString("warmup", "2").toInt()
             require(iterations in 1..100 && warmup in 0..10)
@@ -58,7 +60,9 @@ class SearchPerfInstrumentation : Instrumentation() {
             // All writes are to the isolated perf package, never the user's installed Search.
             check(Looper.myLooper() != Looper.getMainLooper()) { "Setup must run off the UI thread" }
             val fixedRules = listOf(NativeRouteStore.defaults().first { it.id == "google" })
-            val fixedPreferences = SearchUiPreferences(defaultRuleId = "google", scopes = SearchScopes(apps = true))
+            val fixedPreferences = SearchUiPreferences(defaultRuleId = "google", scopes = SearchScopes(
+                apps = true, contacts = multiSource, calendar = multiSource,
+                content = multiSource, memos = multiSource, todos = multiSource))
             OmniUiPreferences.write(targetContext, fixedPreferences)
             NativeRouteStore.save(targetContext, fixedRules)
             SearchHistoryStore.setEnabled(targetContext, false)
@@ -81,7 +85,10 @@ class SearchPerfInstrumentation : Instrumentation() {
                 .put("pid", Process.myPid())
                 .put("mode", mode).put("input_mode", inputMode)
                 .put("iterations", iterations).put("warmup_rounds", warmup)
-                .put("configuration", JSONObject().put("apps", true).put("other_scopes", false)
+                .put("configuration", JSONObject().put("apps", true).put("other_scopes", multiSource)
+                    .put("input_connection", true).put("external_ime_latency_included", false)
+                    .put("contacts_granted", targetContext.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == 0)
+                    .put("calendar_granted", targetContext.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == 0)
                     .put("source_rules", 1).put("source_rule_id", "google").put("default_rule_id", "google")
                     .put("history", false).put("app_overrides", 0)
                     .put("keyboard", false).put("reduce_motion", true).put("material", "balanced")
@@ -127,6 +134,7 @@ class SearchPerfInstrumentation : Instrumentation() {
             runOnMainSync {
                 SearchQueryTelemetry.cancel()
                 SearchQueryTelemetry.listener = null
+                SearchQueryTelemetry.desiredResult = null
                 activity?.finish()
             }
         }
@@ -139,37 +147,62 @@ class SearchPerfInstrumentation : Instrumentation() {
             edit.setText("")
         }
         SystemClock.sleep(250) // Explicit idle condition; never part of the reported interval.
+        val connection = arrayOfNulls<android.view.inputmethod.InputConnection>(1)
+        runOnMainSync { connection[0] = edit.onCreateInputConnection(EditorInfo()) }
+        val input = requireNotNull(connection[0]) { "Actual EditText InputConnection unavailable" }
         if (inputMode != "replace") {
             runOnMainSync {
-                edit.setText(if (inputMode == "append") case.query.dropLast(1) else case.query + "z")
+                when (inputMode) {
+                    "append" -> input.commitText(case.query.dropLast(1), 1)
+                    "backspace", "correct" -> input.commitText(case.query + "z", 1)
+                    "compose", "commit" -> input.setComposingText(if (case.name == "chinese") "shezhi" else case.query.dropLast(1), 1)
+                }
             }
             SystemClock.sleep(60) // Exercise the <180ms continuation policy.
         }
         events.clear()
         val draw = CountDownLatch(1)
         val commit = CountDownLatch(1)
+        val desired = CountDownLatch(1)
+        val icons = CountDownLatch(1)
+        val complete = CountDownLatch(1)
+        SearchQueryTelemetry.desiredResult = { it.kind == "app" && it.packageName == case.packageName }
         SearchQueryTelemetry.listener = { event ->
             if (event.sample == id) {
                 events.add(event)
                 if (event.stage == "first_result_draw") draw.countDown()
                 if (event.stage == "frame_commit") commit.countDown()
+                if (event.stage == "desired_result_draw") desired.countDown()
+                if (event.stage == "first_screen_icons_draw") icons.countDown()
+                if (event.stage == "all_results_bound") complete.countDown()
             }
         }
         runOnMainSync {
             SearchQueryTelemetry.arm(id)
-            edit.setText(case.query)
-            edit.setSelection(edit.text.length)
+            when (inputMode) {
+                "append" -> input.commitText(case.query.takeLast(1), 1)
+                "backspace" -> input.deleteSurroundingText(1, 0)
+                "compose" -> input.setComposingText(case.query, 1)
+                "commit" -> { input.commitText(case.query, 1); input.finishComposingText() }
+                else -> { input.setSelection(0, edit.text.length); input.commitText(case.query, 1) }
+            }
         }
         val drew = draw.await(10, TimeUnit.SECONDS)
         if (drew && Build.VERSION.SDK_INT >= 29) commit.await(1500, TimeUnit.MILLISECONDS)
+        if (drew) { desired.await(2500, TimeUnit.MILLISECONDS); icons.await(1200, TimeUnit.MILLISECONDS) }
+        if (drew) complete.await(2500, TimeUnit.MILLISECONDS)
         // Preserve all generations. A draw accepted while its generation was current remains
         // a valid first result even if a same-input refresh begins later. The host validates it.
         val snapshot = events.toList()
-        runOnMainSync { SearchQueryTelemetry.cancel(); SearchQueryTelemetry.listener = null }
+        runOnMainSync { SearchQueryTelemetry.cancel(); SearchQueryTelemetry.listener = null
+            SearchQueryTelemetry.desiredResult = null; input.finishComposingText(); input.closeConnection() }
         val latest = snapshot.lastOrNull { it.stage == "input" }?.generation
         val validDraw = snapshot.any { it.stage == "first_result_draw" }
         return JSONObject().put("id", id).put("case", case.name).put("query", case.query)
             .put("status", if (validDraw) "ok" else if (latest == null) "missing_input_hook" else "no_current_result_timeout")
+            .put("desired_result_observed", snapshot.any { it.stage == "desired_result_draw" })
+            .put("real_icons_observed", snapshot.any { it.stage == "first_screen_icons_draw" })
+            .put("all_results_observed", snapshot.any { it.stage == "all_results_bound" })
             .put("events", JSONArray(snapshot.map { event -> JSONObject()
                 .put("sample", event.sample).put("generation", event.generation).put("stage", event.stage)
                 .put("at_ns", event.atNs).put("input_at_ns", event.inputAtNs).put("query_length", event.queryLength) }))
