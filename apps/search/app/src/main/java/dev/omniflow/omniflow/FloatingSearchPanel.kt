@@ -43,7 +43,7 @@ internal class FloatingSearchPanel(
     val sources = LinearLayout(context)
     val results = LinearLayout(context)
     val resultScroll = FloatingResultScroll(context, onDismiss)
-    private val current = OmniNativeUi.iconButton(context, "search", "使用默认来源搜索", palette, onSourcePicker)
+    private val current: ImageButton = OmniNativeUi.iconButton(context, "search", "使用默认来源搜索", palette, onSourcePicker)
     private val clear = OmniNativeUi.iconButton(context, "close", "清空输入", palette) {
         input.text.clear(); input.requestFocus()
     }
