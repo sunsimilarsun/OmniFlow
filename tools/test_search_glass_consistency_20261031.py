@@ -58,9 +58,9 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertNotIn("setBackgroundColor(palette.screen)", catalog)
         self.assertIn("setBackgroundColor(Color.TRANSPARENT)", settings)
         self.assertIn("setBackgroundColor(style.screen)", catalog)
-        self.assertRegex(self.source("SearchProductStyle.kt"),
-                         r'val screen = color\("#[\da-fA-F]{6}", "#[\da-fA-F]{6}"\)')
+        self.assertIn("val screen get() = palette.surface", self.source("SearchProductStyle.kt"))
         ui = self.source("OmniNativeUi.kt")
+        self.assertRegex(ui, r'val surface = c\("#[\da-fA-F]{6}", "#[\da-fA-F]{6}"\)')
         for key in ("pageBackdrop", "pageFallbackBackdrop"):
             match = re.search(r'val\s+' + key +
                 r'\s*=\s*c\("(#[0-9a-fA-F]{8})",\s*"(#[0-9a-fA-F]{8})"\)', ui)

@@ -113,7 +113,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
                 code
             )
         )
-        for key in ("glass", "glassHighlight", "glassBlur",
+        for key in ("glass", "glassFocused", "glassBlur",
                     "backdrop", "fallbackBackdrop"):
             self.assertIn(key, matches)
             for color in matches[key]:
@@ -124,6 +124,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
                 if key == "fallbackBackdrop":
                     self.assertGreaterEqual(alpha, 0x35)
                     self.assertLessEqual(alpha, 0x80)
+        self.assertIn("val glassHighlight get() = glassFocused", code)
         self.assertIn("palette.glassBlur else palette.glassHighlight", code)
         self.assertIn("palette.glass)", code)
         self.assertIn("setBackgroundColor(Color.TRANSPARENT)",
