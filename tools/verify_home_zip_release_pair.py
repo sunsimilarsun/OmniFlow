@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Verify an ARM64 Core 13 release APK and a signed Home ZIP as a matched pair.
+"""Verify an ARM64 Core 13+ release APK and a signed Home ZIP as a matched pair.
 
-Checks archive contract, SHA, Android signer equality, exact Core version and
+Checks archive contract, SHA, Android signer equality, minimum Core version and
 declared system component names. Does NOT exercise Android's HOME role,
 AppComponentFactory instantiation, AppWidgetHost or user-visible fallback.
 """
@@ -71,8 +71,8 @@ def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path) -> dict:
     core = inspect_core_apk(apk)
     badging = checked_command(str(aapt), "dump", "badging", str(apk))
     version = parse_badging(badging)
-    if version != 13:
-        raise ReleasePairRejected("This Home ZIP release is pinned to Core versionCode 13")
+    if version < 13:
+        raise ReleasePairRejected("Home ZIP requires Core versionCode >= 13; the build also pins its SHA and checks DEX ABI")
     home = inspect_home_zip(module_zip)
 
     tree = checked_command(str(aapt), "dump", "xmltree", str(apk), "AndroidManifest.xml")
