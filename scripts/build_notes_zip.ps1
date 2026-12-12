@@ -56,6 +56,14 @@ New-Item -ItemType Directory -Force $artifacts, $validation | Out-Null
 Invoke-Checked {
   & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module notes --output $stage
 }
+# The library Manifest references the host theme. Supply the real host definition
+# during standalone AAR resource verification; ZIP packaging still emits DEX only.
+$featureValues = Join-Path $stage 'android/feature/src/main/res/values'
+New-Item -ItemType Directory -Force -Path $featureValues | Out-Null
+[xml]$hostThemes = Get-Content -LiteralPath (Join-Path $stage 'android/app/src/main/res/values/omniflow_glass_theme.xml') -Raw
+$browserTheme = $hostThemes.resources.style | Where-Object { $_.name -eq 'OmniFlowBrowserTheme' }
+if (-not $browserTheme) { throw 'Host Browser theme missing' }
+('<resources>' + $browserTheme.OuterXml + '</resources>') | Set-Content -LiteralPath (Join-Path $featureValues 'omniflow_host_theme.xml') -Encoding utf8
 if ($RunTests) {
   Invoke-Checked {
     & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_package_notes_zip.py' -v

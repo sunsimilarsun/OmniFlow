@@ -61,13 +61,14 @@ class NotesZipPackagingTest(unittest.TestCase):
             info = inspect_notes_zip(path, 13)
             self.assertEqual(info["moduleId"], "notes")
             self.assertEqual(info["entryClass"], "dev.omniflow.modules.HostedModuleEntry")
+            self.assertEqual(inspect_notes_zip(path, 14)["minCoreVersionCode"], 13)
             # No cryptographic verification is asserted by this structural test.
 
     def test_manifest_rejects_wrong_core_and_entry(self):
         with TemporaryDirectory() as td:
             path = Path(td) / "notes.zip"
             self.create_manifest_fixture(path)
-            for code in (12, 14):
+            for code in (1, 12):
                 with self.subTest(code=code), self.assertRaises(ReleasePairRejected):
                     inspect_notes_zip(path, code)
         with TemporaryDirectory() as td:
