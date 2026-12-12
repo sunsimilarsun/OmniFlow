@@ -6,7 +6,8 @@ param(
   [Parameter(Mandatory)][string]$D8Jar,
   [string]$DebugKeystore = $(if ($env:ANDROID_USER_HOME) { Join-Path $env:ANDROID_USER_HOME 'debug.keystore' } else { Join-Path $env:USERPROFILE '.android/debug.keystore' }),
   [int]$ModuleVersion = 2,
-  [string]$Core13Apk = '',
+  [Alias('CoreApk')][string]$Core13Apk = '',
+  [string]$ExpectedCoreSha256 = '',
   [switch]$RunTests
 )
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,10 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if ($Core13Apk) {
   if (-not (Test-Path -LiteralPath $Core13Apk -PathType Leaf)) { throw 'Core13 APK file not found' }
   $Core13Apk = [IO.Path]::GetFullPath($Core13Apk)
+  if ($ExpectedCoreSha256 -notmatch '^[0-9a-fA-F]{64}$' -or
+      (Get-FileHash -LiteralPath $Core13Apk -Algorithm SHA256).Hash -ne $ExpectedCoreSha256) {
+    throw 'Existing Core APK must match the explicitly pinned SHA256'
+  }
 }
 if (Test-Path -LiteralPath $Output) { throw 'Output must be a new directory' }
 New-Item -ItemType Directory -Path $Output | Out-Null
@@ -88,8 +93,8 @@ if ($Core13Apk) {
   if (-not (Test-Path -LiteralPath $aapt -PathType Leaf)) { throw 'Android aapt unavailable' }
   $badging = & $aapt dump badging $apk
   if ($LASTEXITCODE -ne 0 -or
-      -not ([regex]::IsMatch(($badging -join "`n"), "(?m)^package: name='dev\.omniflow\.omniflow' versionCode='13'"))) {
-    throw 'Supplied Core APK must be OmniFlow Core 0.3.4+13'
+      -not ([regex]::IsMatch(($badging -join "`n"), "(?m)^package: name='dev\.omniflow\.omniflow' versionCode='(1[3-9]|[2-9][0-9]|[1-9][0-9]{2,})'"))) {
+    throw 'Supplied Core APK must be OmniFlow Core 13 or newer; ABI checks are mandatory'
   }
 } else {
   Copy-Item -LiteralPath (Join-Path $core 'build/app/outputs/apk/debug/app-debug.apk') -Destination $apk
