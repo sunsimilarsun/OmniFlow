@@ -132,8 +132,11 @@ fun main() {
             encoding="utf-8")
         switch = (ROOT / "native/android/ModuleSystemComponentSwitch.kt").read_text(
             encoding="utf-8")
-        self.assertIn("override fun hostReady(context: Context): Boolean = false",
-                      implementation)
+        self.assertIn("MediaZipHostReadiness.check(context, javaClass.classLoader)", implementation)
+        self.assertIn('moduleLoader.loadClass("dev.omniflow.omniflow.MediaResourceContract")', implementation)
+        self.assertIn('.invoke(null, context, moduleLoader) != true) return false', implementation)
+        self.assertIn('compiledId != hostId) return false', implementation)
+        self.assertIn('type.classLoader !== moduleLoader) return false', implementation)
         self.assertIn('throw Rejected("HOST_NOT_READY")', loader)
         self.assertIn("loadSystemComponents(context.applicationContext, moduleId)", switch)
         self.assertIn("ModulePreferences.isRequestedEnabled(context, moduleId)", switch)

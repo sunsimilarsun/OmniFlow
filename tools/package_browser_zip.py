@@ -38,7 +38,9 @@ def package(feature, core, dependencies, android_jar, d8, output, version):
             with zipfile.ZipFile(jar) as dependency:
                 if resource in dependency.namelist(): resources[resource] = dependency.read(resource)
         if not resources: raise ValueError('Missing OkHttp public suffix resource')
-        return build(dex/'classes.dex', Path(output), version=version, min_core=10, module='browser', resources=resources)
+        # Core 15 explicitly preserves the Media router used by Browser ZIPs.
+        # Older Core 14 builds renamed it; version gating must reject those hosts.
+        return build(dex/'classes.dex', Path(output), version=version, min_core=15, module='browser', resources=resources)
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)

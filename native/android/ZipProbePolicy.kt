@@ -47,8 +47,10 @@ object ZipProbePolicy {
         val httpPrivate = id in setOf("browser", "media", "rss", "ai") &&
             (className.startsWith("okhttp3.") || className.startsWith("okio."))
         val mediaPrivate = id == "media" &&
-            (className.startsWith("androidx.media3.") ||
-             className.startsWith("com.google.common."))
+            (className.startsWith("androidx.") ||
+             className.startsWith("android.support.") ||
+             className.startsWith("com.google.common.") ||
+             className.startsWith("com.google.thirdparty."))
         return httpPrivate || mediaPrivate
     }
     const val EXPECTED_REPLY = "OMNIFLOW_Z1_OK"

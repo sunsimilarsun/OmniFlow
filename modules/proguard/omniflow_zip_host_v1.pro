@@ -24,6 +24,8 @@
 -keep,includedescriptorclasses class dev.omniflow.omniflow.HostedBrowserScreen$* { public *; protected *; }
 -keep,includedescriptorclasses class dev.omniflow.omniflow.MediaCapabilityPort { public *; protected *; }
 -keep,includedescriptorclasses class dev.omniflow.omniflow.MediaCapabilityPort$* { public *; protected *; }
+-keep,includedescriptorclasses class dev.omniflow.omniflow.MediaCapabilityRouter { public *; protected *; }
+-keep,includedescriptorclasses class dev.omniflow.omniflow.MediaCapabilityRouter$* { public *; protected *; }
 -keep,includedescriptorclasses class dev.omniflow.omniflow.RouterAiDraftPort { public *; protected *; }
 -keep,includedescriptorclasses class dev.omniflow.omniflow.RouterAiDraftPort$* { public *; protected *; }
 -keep,includedescriptorclasses class dev.omniflow.omniflow.RouterNoteCapturePort { public *; protected *; }

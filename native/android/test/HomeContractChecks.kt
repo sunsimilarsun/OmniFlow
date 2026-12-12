@@ -65,6 +65,42 @@ internal object HomeContractChecks {
         case("move_to_full_page_refused") { var s=base();(1..3).forEach { s=HomeLayoutPolicy.addWidget(s,"p0",widget(it)) };s=HomeLayoutPolicy.addWidget(s,"p1",widget(10));reject("PAGE_FULL") { HomeLayoutPolicy.moveWidget(s,10,"p0") } }
         case("duplicate_pin_is_noop") { val s=HomeLayoutPolicy.pin(base(),"p0",pin());check(HomeLayoutPolicy.pin(s,"p0",pin("different")) == s) }
         case("same_component_other_profile_distinct") { val s=HomeLayoutPolicy.pin(HomeLayoutPolicy.pin(base(),"p0",pin()),"p0",pin("other",serial=10));check(s.pages[0].pins.size == 2) }
+        case("pin_custom_name_keeps_app_and_user_identity") {
+            val original = HomeLayoutPolicy.pin(base(), "p0", pin())
+            val renamed = HomeLayoutPolicy.renamePin(original, "app-a", "课程")
+            check(renamed.pages[0].pins.single() == pin().copy(label = "课程"))
+        }
+        case("pin_empty_name_resets_to_provider_label") {
+            val original = HomeLayoutPolicy.pin(base(), "p0", pin().copy(label = "自定义"))
+            check(HomeLayoutPolicy.renamePin(original, "app-a", "").pages[0].pins.single().label.isEmpty())
+        }
+        case("pin_invalid_name_rejected_without_silent_truncation") {
+            val original = HomeLayoutPolicy.pin(base(), "p0", pin())
+            reject("BAD_LABEL") { HomeLayoutPolicy.renamePin(original, "app-a", "x".repeat(121)) }
+            reject("BAD_LABEL") { HomeLayoutPolicy.renamePin(original, "app-a", "a\u0000b") }
+        }
+        case("pin_rename_unknown_id_refused") {
+            reject("ITEM_MISSING") { HomeLayoutPolicy.renamePin(base(), "missing", "名称") }
+        }
+        case("pin_drag_before_exact_target_preserves_stable_identity") {
+            var s = base()
+            s = HomeLayoutPolicy.pin(s, "p0", pin("a", "app.a/.Main"))
+            s = HomeLayoutPolicy.pin(s, "p0", pin("b", "app.b/.Main"))
+            s = HomeLayoutPolicy.pin(s, "p0", pin("c", "app.c/.Main"))
+            val result = HomeLayoutPolicy.reorderPinBefore(s, "c", "a")
+            check(result.pages[0].pins.map { it.id } == listOf("c", "a", "b"))
+            check(result.pages[0].pins.associateBy { it.id } == s.pages[0].pins.associateBy { it.id })
+        }
+        case("pin_drag_self_is_noop_and_missing_target_refused") {
+            val s = HomeLayoutPolicy.pin(base(), "p0", pin())
+            check(HomeLayoutPolicy.reorderPinBefore(s, "app-a", "app-a") == s)
+            reject("TARGET_MISSING") { HomeLayoutPolicy.reorderPinBefore(s, "app-a", "other") }
+            reject("ITEM_MISSING") { HomeLayoutPolicy.reorderPinBefore(s, "absent", "app-a") }
+        }
+        case("pin_drag_does_not_reorder_a_different_page") {
+            val s = HomeLayoutPolicy.pin(HomeLayoutPolicy.pin(base(), "p0", pin()), "p1", pin("b", "app.b/.Main"))
+            reject("TARGET_MISSING") { HomeLayoutPolicy.reorderPinBefore(s, "app-a", "b") }
+        }
         case("pin_reorder_no_new_identity") { val s=HomeLayoutPolicy.pin(HomeLayoutPolicy.pin(base(),"p0",pin()),"p0",pin("b","other.app/.Main"));val n=HomeLayoutPolicy.movePin(s,"b","p0",-1);check(n.pages[0].pins.map { it.id } == listOf("b","app-a")) }
         case("pin_move_preserves_serial") { val s=HomeLayoutPolicy.pin(base(),"p0",pin(serial=11));val n=HomeLayoutPolicy.movePin(s,"app-a","p1");check(n.pages[0].pins.isEmpty() && n.pages[1].pins.single().userSerial == 11L) }
         case("pin_move_duplicate_target_refused") { val s=HomeLayoutPolicy.pin(HomeLayoutPolicy.pin(base(),"p0",pin()),"p1",pin("b"));reject("DUPLICATE_PIN") { HomeLayoutPolicy.movePin(s,"app-a","p1") } }

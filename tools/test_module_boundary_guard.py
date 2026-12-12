@@ -112,6 +112,26 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
         with self.assertRaises(guard.BoundaryError):
             guard.load(self.root)
 
+    def test_isolated_zip_entry_names_do_not_create_cross_module_edges(self):
+        for module in ("browser", "media"):
+            name = "native/android/" + module + "Entry.kt"
+            self.sources[name] = module
+            self.contents[name] = "package dev.omniflow.modules\nclass HostedModuleEntry\n"
+        self.write()
+        edges = guard.dependencies(self.root, self.sources)
+        self.assertFalse(any("Entry.kt ->" in example for edge in edges for example in edge["examples"]))
+        self.contents["native/android/MainActivity.kt"] = "class MainActivity(val invalid: HostedModuleEntry)"
+        self.write()
+        edges = guard.dependencies(self.root, self.sources)
+        self.assertEqual({edge["to"] for edge in edges if edge["from"] == "core"}, {"browser", "media"})
+
+    def test_other_duplicate_classes_are_still_rejected(self):
+        self.contents["native/android/BrowserActivity.kt"] = "class CollidingClass"
+        self.contents["native/android/MediaPlayerActivity.kt"] = "class CollidingClass"
+        self.write()
+        with self.assertRaisesRegex(guard.BoundaryError, "Ambiguous"):
+            guard.dependencies(self.root, self.sources)
+
     def test_stale_source_is_refused(self):
         del self.contents["lib/src/media/player.dart"]
         self.write()

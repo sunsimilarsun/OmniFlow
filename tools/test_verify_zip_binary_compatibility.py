@@ -11,7 +11,7 @@ import zipfile
 from verify_zip_binary_compatibility import (
     BinaryCompatibilityRejected, DexImage, FINAL, INTERFACE, PRIVATE, PROTECTED,
     PUBLIC, STATIC, LIFECYCLE, core_host_issues, inspect_pair, parse_dex,
-    read_archive, typed_provider_issues, verify_core_host_extensibility,
+    read_archive, typed_provider_issues, verify_core_host_extensibility, is_platform,
 )
 
 HOST = "Ldev/omniflow/omniflow/Host;"
@@ -130,6 +130,15 @@ def encode_dex(image: DexImage) -> bytes:
 
 
 class BinaryCompatibilityTest(unittest.TestCase):
+    def test_android_support_is_module_runtime_not_platform(self):
+        self.assertFalse(is_platform("Landroid/support/v4/media/MediaBrowserCompat;"))
+        self.assertTrue(is_platform("Landroid/media/MediaCodec;"))
+        for owner in ("Landroidx/core/content/ContextCompat;", "Landroid/support/v4/os/ResultReceiver;"):
+            target = (owner, "missing", "()V")
+            module = DexImage(method_refs={target})
+            result = inspect_pair(DexImage(), module, check_host_contract=False)
+            self.assertTrue(any(issue["code"] == "MISSING_SHARED_CLASS" for issue in result["issues"]))
+
     def pair(self, method_flags=PUBLIC, host_flags=PUBLIC, *, child_parent=HOST):
         core = DexImage(classes={HOST: (host_flags, (OBJECT,))}, methods={METHOD: method_flags})
         module = DexImage(classes={CHILD: (PUBLIC, (child_parent,))},

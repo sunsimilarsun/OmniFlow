@@ -29,7 +29,7 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
   int _generation = 0;
 
   static const _filters = <String, String>{
-    'pending': '未完成', 'today': '今天', 'overdue': '逾期',
+    'pending': '未完成', 'today': '今天', 'upcoming': '即将到期', 'overdue': '逾期',
     'completed': '已完成', 'all': '全部', 'important': '重要',
   };
 

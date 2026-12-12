@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
-/// Native SQLite is authoritative. Flutter keeps no parallel JSON task database.
+/// Native Tasks/tasks.json is authoritative. Flutter keeps no parallel task database.
 class TodoClient {
   TodoClient({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('dev.omniflow/todos.v1');
@@ -41,6 +41,27 @@ class TodoClient {
       TodoStatus.fromWire(_map(await _invoke<Object>('requestNotificationPermission')));
   Future<TodoStatus> requestExact() async =>
       TodoStatus.fromWire(_map(await _invoke<Object>('requestExactPermission')));
+
+  /// Returns a portable, validated JSON snapshot with its source revision.
+  Future<({String json, String revision})> exportJson() async {
+    final response = _map(await _invoke<Object>('exportJson'));
+    return (json: response['json'] as String, revision: response['revision'] as String);
+  }
+
+  /// Requires explicit user confirmation and a current revision fence.
+  Future<void> restoreJson(String json, String expectedRevision,
+      {required bool confirmed}) async {
+    await _invoke<Object>('restoreJson', {
+      'json': json, 'expectedRevision': expectedRevision, 'confirmed': confirmed,
+    });
+  }
+
+  /// Recovery is separate from ordinary restore and preserves damaged bytes.
+  Future<void> recoverCorruptJson(String json, {required bool confirmed}) async {
+    await _invoke<Object>('recoverCorruptJson', {
+      'json': json, 'confirmed': confirmed,
+    });
+  }
 
   Future<List<TodoListModel>> lists() async {
     final rows = await _invoke<List<Object?>>('lists');

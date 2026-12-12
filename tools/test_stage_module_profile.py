@@ -217,6 +217,17 @@ class IndependentModuleStagingTest(unittest.TestCase):
         self.assertNotIn('implementation(project(":core"))',
                          (android / "core/build.gradle.kts").read_text(encoding="utf-8"))
 
+    def test_library_copies_only_manifest_theme_not_flutter_only_styles(self):
+        self.put("modules/android_manifests/notes.xml", NOTES_MANIFEST.replace(
+            '<application>', '<application android:theme="@style/OmniFlowBrowserTheme">'))
+        self.put("native/android/res/values/omniflow_glass_theme.xml",
+                 '<resources><style name="OmniFlowBrowserTheme" parent="android:style/Theme.Material.Light.NoActionBar"/>'
+                 '<style name="OmniFlowGlassTheme" parent="NormalTheme"/></resources>')
+        output, _ = self.generate("notes")
+        copied = (output / "android/feature/src/main/res/values/omniflow_host_theme.xml").read_text(encoding="utf-8")
+        self.assertIn("OmniFlowBrowserTheme", copied)
+        self.assertNotIn("NormalTheme", copied)
+
     def test_feature_sources_and_core_sources_are_separate_compilation_units(self):
         output, _ = self.generate("notes")
         android = output / "android"
@@ -282,6 +293,12 @@ class IndependentModuleStagingTest(unittest.TestCase):
         self.assertIn("com.squareup.okhttp3:okhttp:4.12.0", media)
         self.assertNotIn("media3", library_gradle("core", ENGINE))
         self.assertNotIn("okhttp", library_gradle("notes", ENGINE))
+
+    def test_media_callback_classes_are_stable_without_changing_other_modules(self):
+        for flag in ("-Xsam-conversions=class", "-Xlambdas=class"):
+            self.assertIn(flag, library_gradle("media", ENGINE))
+            for module in ("core", "browser", "home", "notes", "todo", "rss", "ai", "actions"):
+                self.assertNotIn(flag, library_gradle(module, ENGINE))
 
 
 if __name__ == "__main__":

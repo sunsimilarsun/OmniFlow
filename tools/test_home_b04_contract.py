@@ -73,9 +73,15 @@ class HomeSourceTests(unittest.TestCase):
         self.assertIn('if (it != t) throw HomeStateException("STALE_BINDING")',self.widget)
         self.assertIn('t.phase != HomeWidgetPhase.READY',self.store)
         self.assertIn('expected != null && j.pending != expected',self.store)
-    def test_unimplemented_modules_disabled(self):
-        self.assertIn('u.tile("内容库", "folder", false)',self.home)
-        self.assertIn('u.tile("AI 助手", "sparkle", false)',self.home)
+    def test_optional_zip_modules_check_capability_before_navigation(self):
+        for route in ('"notes", "notes.edit", "library"', '"ai", "ai.chat", "chat"',
+                      '"todo", "tasks.manage", "list"', '"actions", "actions.review", "review"'):
+            self.assertIn('openOptionalWorkspace(' + route, self.home)
+        gate = self.home.split('private fun openOptionalWorkspace(', 1)[1].split('private fun openSettings()', 1)[0]
+        self.assertIn('ModulePreferences.resolveCapability(', gate)
+        self.assertIn('if (!found.available || found.moduleId != moduleId)', gate)
+        self.assertLess(gate.index('return'), gate.index('startActivity('))
+        self.assertIn('ModuleHostActivity.intentFor(this, moduleId, route)', gate)
     def test_existing_app_profile_and_no_fallback(self):
         self.assertIn('launcher.startMainActivity(app.info.componentName, app.info.user',self.home)
         self.assertIn('getBadgedIcon(0)',self.home);self.assertIn('app.serial',self.home)

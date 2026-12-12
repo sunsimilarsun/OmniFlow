@@ -388,7 +388,9 @@ class MainActivity : FlutterActivity() {
                         val app = applicationContext
                         background({ ModulePreferences.setEnabled(app, id, enabled) }) { outcome ->
                             outcome.fold({ result.success(it) }, { error ->
-                                if (error is IllegalArgumentException)
+                                if (error is HomeModuleMutationGuard.Blocked)
+                                    result.error(error.code, error.explanation, null)
+                                else if (error is IllegalArgumentException)
                                     result.error("INVALID_MODULE", error.message ?: "模块状态无效", null)
                                 else result.error("MODULE_STATE_UNCERTAIN", "模块设置未确认保存，请重新读取状态", null)
                             })

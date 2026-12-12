@@ -170,23 +170,35 @@ def dependencies(root: Path, owners: dict[str, str]) -> list[dict]:
     edges: dict[tuple[str, str], list[str]] = defaultdict(list)
     native = {name: owner for name, owner in owners.items()
               if name.startswith("native/android/")}
-    names: dict[str, tuple[str, str]] = {}
+    names: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for name, owner in native.items():
         raw = (root / name).read_text(encoding="utf-8")
         # A Kotlin file can define multiple top-level classes. Filename-only
         # indexing misses code that imports DocumentsFailure from another file.
         for symbol in {Path(name).stem, *kotlin_top_level_symbols(raw)}:
-            if symbol in names and names[symbol][1] != owner:
-                raise BoundaryError("Ambiguous Kotlin top-level symbol: " + symbol)
-            names[symbol] = (name, owner)
+            if any(previous_owner != owner for _, previous_owner in names[symbol]):
+                # Signed modules are compiled and loaded in separate namespaces.
+                # Their one contract entry intentionally has the same binary name;
+                # it must never be resolved as a dependency of another owner.
+                entry = symbol == "HostedModuleEntry" and owner not in {"core", "full_shell"}
+                entry = entry and re.search(r"(?m)^package dev\.omniflow\.modules\s*$", raw)
+                entry = entry and all(previous_owner not in {"core", "full_shell"} and
+                    re.search(r"(?m)^package dev\.omniflow\.modules\s*$",
+                              (root / previous).read_text(encoding="utf-8"))
+                    for previous, previous_owner in names[symbol])
+                if not entry:
+                    raise BoundaryError("Ambiguous Kotlin top-level symbol: " + symbol)
+            names[symbol].append((name, owner))
     for path, owner in owners.items():
         code = (root / path).read_text(encoding="utf-8")
         if path.endswith(".kt"):
             # Tokens are only a heuristic; docs/comments can create false positives.
             token_set = kotlin_code_tokens(code)
             for symbol in token_set & names.keys():
-                target, target_owner = names[symbol]
-                if target_owner != owner:
+                candidates = names[symbol]
+                if any(target_owner == owner for _, target_owner in candidates):
+                    continue
+                for target, target_owner in candidates:
                     detail = path + " -> " + target
                     key = (owner, target_owner)
                     if detail not in edges[key] and len(edges[key]) < 8:

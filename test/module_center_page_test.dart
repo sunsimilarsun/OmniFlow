@@ -89,8 +89,49 @@ class FakeModuleControl extends ModuleControl {
   }
 }
 
+class DefaultHomeModuleControl extends FakeModuleControl {
+  @override
+  List<ModuleState> get states => const [
+    ModuleState(
+      id: 'home',
+      title: '桌面',
+      summary: '启动器',
+      enabled: true,
+      installed: true,
+      canDisable: true,
+      delivery: 'signed_zip',
+    ),
+  ];
+
+  @override
+  Future<List<ModuleState>> setEnabled(String id, bool value) async =>
+      throw PlatformException(
+        code: 'HOME_DEFAULT_ACTIVE',
+        message: '请先在系统设置中选择其他默认桌面；Home 保持不变。',
+      );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'default HOME refusal preserves toggle and explains required action',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ModuleCenterPage(control: DefaultHomeModuleControl()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const ValueKey('toggle-home'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(find.text('请先在系统设置中选择其他默认桌面；Home 保持不变。'), findsOneWidget);
+      expect(find.textContaining('无法确认模块保存结果'), findsNothing);
+    },
+  );
 
   test(
     'native module actions use the existing explicit channel methods',
@@ -124,35 +165,35 @@ void main() {
     },
   );
 
-  test('generic ZIP screens use one fixed MethodChannel entry and route', () async {
-    const channel = MethodChannel('dev.omniflow/router');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final calls = <MethodCall>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      calls.add(call);
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    const control = ModuleControl();
-    for (final item in <String, String>{
-      'rss': 'feeds',
-      'notes': 'library',
-      'todo': 'list',
-      'ai': 'chat',
-      'actions': 'review',
-    }.entries) {
-      expect(control.hasZipCandidate(item.key), isTrue);
-      await control.openNative(item.key);
-      final call = calls.last;
-      expect(call.method, 'openHostedModule');
-      expect(call.arguments, {
-        'moduleId': item.key,
-        'route': item.value,
+  test(
+    'generic ZIP screens use one fixed MethodChannel entry and route',
+    () async {
+      const channel = MethodChannel('dev.omniflow/router');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
       });
-    }
-    expect(calls, hasLength(5));
-  });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const control = ModuleControl();
+      for (final item in <String, String>{
+        'rss': 'feeds',
+        'notes': 'library',
+        'todo': 'list',
+        'ai': 'chat',
+        'actions': 'review',
+      }.entries) {
+        expect(control.hasZipCandidate(item.key), isTrue);
+        await control.openNative(item.key);
+        final call = calls.last;
+        expect(call.method, 'openHostedModule');
+        expect(call.arguments, {'moduleId': item.key, 'route': item.value});
+      }
+      expect(calls, hasLength(5));
+    },
+  );
 
   test('rejects malformed native descriptors', () {
     expect(

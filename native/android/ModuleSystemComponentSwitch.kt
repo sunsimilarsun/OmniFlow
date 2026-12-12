@@ -75,6 +75,7 @@ object ModuleSystemComponentSwitch {
     }
 
     private fun deactivateLocked(context: Context, moduleId: String) {
+        HomeModuleMutationGuard.requireAllowed(context, moduleId)
         var failure: Exception? = null
         for (name in ModuleHostContractV1.systemComponentNames(moduleId)) {
             try {

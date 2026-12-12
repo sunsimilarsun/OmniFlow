@@ -117,7 +117,14 @@ class ModuleControl {
       _genericScreenRoutes.containsKey(moduleId);
 
   bool hasZipCandidate(String moduleId) => const {
-    'browser', 'media', 'rss', 'notes', 'todo', 'ai', 'actions', 'home'
+    'browser',
+    'media',
+    'rss',
+    'notes',
+    'todo',
+    'ai',
+    'actions',
+    'home',
   }.contains(moduleId);
 
   /// Z1: launches a Core-only signed ZIP probe, never PackageInstaller.
@@ -327,9 +334,17 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
       // reload the authoritative state rather than claiming a rollback.
       if (mounted) await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('无法确认模块保存结果，已尝试重新读取：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is PlatformException &&
+                    (error.code == 'HOME_DEFAULT_ACTIVE' ||
+                        error.code == 'HOME_ROLE_UNRESOLVED')
+                ? (error.message ?? '请先在系统设置中选择其他默认桌面，再重试。')
+                : '无法确认模块保存结果，已尝试重新读取：$error',
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }

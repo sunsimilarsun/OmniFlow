@@ -27,13 +27,16 @@ class BrowserSubscriptionsTests(unittest.TestCase):
             "MAX_SUBSCRIPTIONS", "MAX_REDIRECTS", "connectTimeout",
             "readTimeout", "MAX_BYTES", 'scheme.equals("https"',
             "AtomicFile(", "CodingErrorAction.REPORT",
-            "@Volatile private var live", "Executors.newSingleThreadExecutor",
+            "@Volatile private var live", "ThreadPoolExecutor(",
             "previousText", "订阅超过 32 MiB", "saveMetadata", "snapshotGeneration",
             "UPDATE_INTERVAL_MS"
         ):
             self.assertIn(token, data, token)
         self.assertNotIn("http://", data)
         self.assertIn("订阅跳转到非 HTTPS 地址", data)
+        # Keep one serialized worker, now allowing the idle thread to retire.
+        self.assertRegex(data, r"ThreadPoolExecutor\(\s*1,\s*1,")
+        self.assertIn("allowCoreThreadTimeOut(true)", data)
 
     def test_expanded_subscription_budgets_and_index(self):
         rules = self.read("BrowserAbpRules.kt")
