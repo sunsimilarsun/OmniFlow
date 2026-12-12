@@ -32,7 +32,7 @@ internal class SearchAppShortcutsDialog(
     private val ui = Handler(Looper.getMainLooper())
     private val active = AtomicBoolean(true)
     private var cancellation = CancellationSignal()
-    private val style = SearchProductStyle(activity, OmniPalette.current(activity).dark)
+    private val style = SearchProductStyle(activity, OmniPalette.current(activity))
     private val status = style.label("正在读取此应用的快捷入口…", 12f, style.sub)
     private val list = ListView(activity).apply {
         divider = null

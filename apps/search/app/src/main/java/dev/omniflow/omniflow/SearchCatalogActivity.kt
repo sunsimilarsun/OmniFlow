@@ -55,7 +55,7 @@ class SearchCatalogActivity : Activity() {
     private val rows = SearchFrameBatcher({ catalogRoot.postOnAnimation(it) }, { catalogRoot.removeCallbacks(it) })
     private var showTechnical = false
     private var viewStyle: SearchProductStyle? = null
-    private val productStyle get() = viewStyle ?: SearchProductStyle(this, palette.dark, SearchDisplayOptions.peek()).also { viewStyle = it }
+    private val productStyle get() = viewStyle ?: SearchProductStyle(this, palette, SearchDisplayOptions.peek()).also { viewStyle = it }
     private var staticScan = NativeStaticShortcuts.Scan()
     private var savedStatics = emptyList<StaticShortcutPolicy.Ref>()
     private var staticReadProblem: String? = null

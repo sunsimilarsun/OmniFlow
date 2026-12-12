@@ -20,27 +20,43 @@ import android.widget.*
 /** Search glass: translucent over the previous window; fallback stays legible without blur. */
 data class OmniPalette(val dark: Boolean) {
     private fun c(light: String, night: String) = Color.parseColor(if (dark) night else light)
-    val screen = c("#f0f3f6", "#172026")
-    val panel = c("#ffffff", "#222d34")
-    val text = c("#1e2b35", "#eff4f6")
-    val secondary = c("#536673", "#bac8d0")
-    val muted = c("#758792", "#9eb1bc")
-    val line = c("#e2e9ef", "#39474f")
-    val strongLine = c("#cfdae3", "#52636b")
-    val accent = c("#2c5a4e", "#d4e9dd")
-    val accentSoft = c("#e7f2ed", "#334d43")
+    // ── Surfaces ──
+    val surface = c("#f4f7fa", "#171e24")
+    val card = c("#ffffff", "#212b33")
+    // ── Text ──
+    val text = c("#1a2a34", "#edf2f5")
+    val textSecondary = c("#54666f", "#b0c0c8")
+    val textMuted = c("#7d909a", "#8da0ab")
+    // ── Borders ──
+    val border = c("#e0e8ee", "#374550")
+    val borderStrong = c("#c8d5df", "#506068")
+    // ── Accent ──
+    val accent = c("#2d6e55", "#6bc49a")
+    val accentSoft = c("#e4f2eb", "#263d34")
+    val onAccent = c("#ffffff", "#111c18")
+    // ── Semantic ──
+    val destructive = c("#c44842", "#f0a09a")
+    val warn = c("#c48c3a", "#f0d090")
     val wash = c("#eaf0f5", "#29383f")
-    // Frosted surfaces are translucent in BOTH themes, instead of dark solid cards.
-    val glass = c("#ccffffff", "#b6455866")
-    val glassHighlight = c("#e8ffffff", "#cc4f6270")
-    val glassBlur = c("#9cffffff", "#92465562")
-    // Very light window tint when system blur works; stronger but still transparent fallback.
-    val backdrop = c("#16ffffff", "#20313d49")
+    // ── Glass / Frosted ──
+    val glass = c("#c0ffffff", "#a83e5060")
+    val glassFocused = c("#e0ffffff", "#c04a6070")
+    val glassBlur = c("#90ffffff", "#8a3e5060")
+    // ── Backdrops ──
+    val backdrop = c("#20f0f4f8", "#28303c48")
     val fallbackBackdrop = c("#66f5f8fc", "#7044515d")
-    // Long-form Settings and Catalog need a stronger tint than the Search launcher.
-    // Both remain truly translucent; avoid near-black opaque fullscreen fills.
     val pageBackdrop = c("#85f7f9fd", "#96415160")
     val pageFallbackBackdrop = c("#d9f7f9fd", "#d93b4b59")
+
+    // ── Legacy aliases (eases migration; prefer semantic names in new code) ──
+    @Deprecated("Use surface") val screen get() = surface
+    @Deprecated("Use card") val panel get() = card
+    @Deprecated("Use textSecondary") val secondary get() = textSecondary
+    @Deprecated("Use textMuted") val muted get() = textMuted
+    @Deprecated("Use border") val line get() = border
+    @Deprecated("Use borderStrong") val strongLine get() = borderStrong
+    @Deprecated("Use glassFocused") val glassHighlight get() = glassFocused
+
     companion object {
         fun current(context: Context, mode: OmniThemeMode = OmniUiPreferences.peek().theme): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==

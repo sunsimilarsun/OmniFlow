@@ -20,7 +20,7 @@ internal class SearchLineTabs(context: Context, private val choices: List<Pair<S
     private val strip = Strip(context)
     private val labels = ArrayList<TextView>()
     private var selected = choices.firstOrNull()?.first.orEmpty()
-    private var style = SearchProductStyle(context, OmniPalette.current(context).dark, SearchDisplayOptions.peek())
+    private var style = SearchProductStyle(context, OmniPalette.current(context), SearchDisplayOptions.peek())
     private var reduceMotion = true
     private var separateGlass = false
     private var blurred = false

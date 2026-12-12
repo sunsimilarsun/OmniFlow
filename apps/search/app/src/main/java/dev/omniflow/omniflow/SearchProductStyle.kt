@@ -14,82 +14,97 @@ import android.view.WindowManager
 import android.widget.*
 
 /** Native translation of Product UI 1.0, not a WebView or the demo's simulated desktop. */
-internal class SearchProductStyle(val context: Context, val dark: Boolean,
+internal class SearchProductStyle(val context: Context, val palette: OmniPalette,
                                  val options: SearchDisplayOptions = SearchDisplayOptions()) {
-    private fun color(day: String, night: String) = Color.parseColor(if (dark) night else day)
-    val ink = color("#253b40", "#e3ecee")
-    val sub = color("#5f747b", "#adbec5")
-    val quiet = color("#7e8f95", "#829ba5")
-    val accent = color("#376e59", "#547b68")
-    val onAccent = Color.parseColor("#f7fcf9")
-    val line = color("#eaffffff", "#32bfd8e5")
-    val wash = color("#5ed8e7e0", "#16b9e6ca")
-    val screen = color("#edf1f3", "#1c303d")
-    val red = color("#a34f48", "#f0aaa1")
+    val dark get() = palette.dark
+    // ── Colors derived from the single palette ──
+    val ink get() = palette.text
+    val sub get() = palette.textSecondary
+    val quiet get() = palette.textMuted
+    val accent get() = palette.accent
+    val onAccent get() = palette.onAccent
+    val line get() = palette.border
+    val wash get() = palette.wash
+    val screen get() = palette.surface
+    val red get() = palette.destructive
     fun dp(n: Int) = (n * context.resources.displayMetrics.density + .5f).toInt()
     fun sp(n: Float) = n * options.textScale
     fun glass(radius: Int = 20, blurred: Boolean = false): GradientDrawable {
         val high = options.material == "highcontrast" || !blurred
         val thin = options.material == "thin" && blurred
+        // Three-stop gradient for increased depth.
         val top = when {
-            dark && high -> "#fc20313c"; dark && thin -> "#b8213440"; dark -> "#e323343e"
-            high -> "#f5fafdff"; thin -> "#a3ffffff"; else -> "#c9ffffff"
+            dark && high -> "#f020313c"; dark && thin -> "#b8213440"; dark -> "#e323343e"
+            high -> "#f0fafcff"; thin -> "#b0ffffff"; else -> "#c9ffffff"
+        }
+        val mid = when {
+            dark && high -> "#e81c2c38"; dark && thin -> "#9a1c2c38"; dark -> "#c81e2f3a"
+            high -> "#dafbfdff"; thin -> "#88fafcff"; else -> "#a4fdfeff"
         }
         val bottom = when {
-            dark && high -> "#f7192a36"; dark && thin -> "#7a152733"; dark -> "#a6182a35"
-            high -> "#e8eff7fa"; thin -> "#5cf0f9fd"; else -> "#80f5fafd"
+            dark && high -> "#d8192a36"; dark && thin -> "#7a152733"; dark -> "#a6182a35"
+            high -> "#c0f0f7fa"; thin -> "#60f4f8fc"; else -> "#80f5fafd"
         }
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor(top), Color.parseColor(bottom))).apply {
-            cornerRadius = dp(radius).toFloat(); setStroke(dp(1), line)
+        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor(top), Color.parseColor(mid),
+                Color.parseColor(bottom))).apply {
+            cornerRadius = dp(radius).toFloat(); setStroke(dp(1), palette.border)
         }
     }
     fun label(value: String, size: Float = 12f, color: Int = ink, bold: Boolean = false) = TextView(context).apply {
         text = value; textSize = sp(size); setTextColor(color)
-        if (bold) setTypeface(null, Typeface.BOLD)
+        typeface = if (bold) OmniTypography.bold else OmniTypography.regular
     }
-    fun card(radius: Int = 20) = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(13), dp(14), dp(13))
+    /** Label using a named typography level. */
+    fun label(value: String, level: OmniTypography.Level, color: Int = ink) = TextView(context).apply {
+        text = value; textSize = sp(level.size); setTextColor(color); typeface = level.typeface
+    }
+    fun card(radius: Int = OmniSpacing.RADIUS_MD) = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(OmniSpacing.MD), dp(OmniSpacing.MD), dp(OmniSpacing.MD), dp(OmniSpacing.MD))
         background = glass(radius)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(OmniSpacing.SM) }
     }
     fun button(text: String, primary: Boolean = false, onClick: () -> Unit) = Button(context).apply {
-        this.text = text; isAllCaps = false; textSize = sp(12f)
+        this.text = text; isAllCaps = false; textSize = sp(OmniTypography.label.size)
+        typeface = OmniTypography.label.typeface
         minHeight = dp(48); minimumHeight = dp(48); minWidth = dp(48)
-        setPadding(dp(12), dp(7), dp(12), dp(7))
+        setPadding(dp(OmniSpacing.MD), dp(OmniSpacing.SM), dp(OmniSpacing.MD), dp(OmniSpacing.SM))
         setTextColor(if (primary) onAccent else ink)
-        background = if (primary) OmniNativeUi.background(context, accent, 13) else glass(13)
+        background = if (primary) OmniNativeUi.background(context, accent, OmniSpacing.RADIUS_SM) else glass(OmniSpacing.RADIUS_SM)
         setOnClickListener { onClick() }
     }
     fun chip(text: String, active: Boolean, onClick: () -> Unit) = button(text, active, onClick).apply {
         isSelected = active; contentDescription = text + if (active) "，已选中" else ""
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(OmniSpacing.XS + 2) }
     }
     fun input(hint: String, text: String = "", limit: Int = 200) = EditText(context).apply {
-        this.hint = hint; setText(text); setSingleLine(true); textSize = sp(13f)
-        setTextColor(ink); setHintTextColor(quiet); background = glass(13)
-        setPadding(dp(12), dp(10), dp(12), dp(10)); minimumHeight = dp(48)
+        this.hint = hint; setText(text); setSingleLine(true); textSize = sp(OmniTypography.body.size)
+        setTextColor(ink); setHintTextColor(quiet); background = glass(OmniSpacing.RADIUS_SM)
+        setPadding(dp(OmniSpacing.MD), dp(OmniSpacing.SM + 2), dp(OmniSpacing.MD), dp(OmniSpacing.SM + 2))
+        minimumHeight = dp(48)
         filters = arrayOf(android.text.InputFilter.LengthFilter(limit))
         contentDescription = hint
     }
     fun row(title: String, subtitle: String, glyph: String, onClick: () -> Unit): LinearLayout {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(68); setPadding(dp(12), dp(11), dp(12), dp(11))
-            background = glass(17); isClickable = true; isFocusable = true
+            minimumHeight = dp(60); setPadding(dp(OmniSpacing.MD), dp(OmniSpacing.SM + 2), dp(OmniSpacing.MD), dp(OmniSpacing.SM + 2))
+            background = glass(OmniSpacing.RADIUS_MD); isClickable = true; isFocusable = true
             setOnClickListener { onClick() }
             contentDescription = "$title，$subtitle"
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(OmniSpacing.SM) }
         }
         row.addView(ImageView(context).apply {
-            setImageDrawable(OmniGlyph(glyph, accent)); setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = OmniNativeUi.background(context, wash, 12)
+            setImageDrawable(OmniGlyph(glyph, accent))
+            setPadding(dp(OmniSpacing.SM), dp(OmniSpacing.SM), dp(OmniSpacing.SM), dp(OmniSpacing.SM))
+            background = OmniNativeUi.background(context, wash, OmniSpacing.RADIUS_SM + 2)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(39), dp(39)))
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
         val copy = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(8), 0)
-            addView(label(title, 13f, bold = true))
-            addView(label(subtitle, 11f, sub).apply { setPadding(0, dp(3), 0, 0) })
+            orientation = LinearLayout.VERTICAL; setPadding(dp(OmniSpacing.SM + 2), 0, dp(OmniSpacing.SM), 0)
+            addView(label(title, OmniTypography.headline, ink))
+            addView(label(subtitle, OmniTypography.caption, sub).apply { setPadding(0, dp(OmniSpacing.XS - 1), 0, 0) })
         }
         row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(label("›", 20f, quiet))
@@ -98,14 +113,16 @@ internal class SearchProductStyle(val context: Context, val dark: Boolean,
     fun heading(title: String, subtitle: String, back: () -> Unit, extra: View? = null): View {
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(14))
-            addView(OmniNativeUi.iconButton(context, "back", "返回", OmniPalette(dark), back).apply {
-                background = glass(14)
+            setPadding(dp(OmniSpacing.LG), dp(OmniSpacing.SM + 2), dp(OmniSpacing.LG), dp(OmniSpacing.LG))
+            addView(OmniNativeUi.iconButton(context, "back", "返回", palette, back).apply {
+                background = glass(OmniSpacing.RADIUS_SM + 4)
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
             addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(4), 0)
-                addView(label(title, 20f, bold = true))
-                if (subtitle.isNotBlank()) addView(label(subtitle, 11f, sub).apply { setPadding(0, dp(4), 0, 0) })
+                orientation = LinearLayout.VERTICAL; setPadding(dp(OmniSpacing.SM + 2), 0, dp(OmniSpacing.XS), 0)
+                addView(label(title, OmniTypography.display, ink))
+                if (subtitle.isNotBlank()) addView(label(subtitle, OmniTypography.caption, sub).apply {
+                    setPadding(0, dp(OmniSpacing.XS), 0, 0)
+                })
             }, LinearLayout.LayoutParams(0, -2, 1f))
             extra?.let { addView(it, LinearLayout.LayoutParams(dp(48), dp(48))) }
         }
@@ -121,13 +138,13 @@ internal class SearchProductStyle(val context: Context, val dark: Boolean,
         }
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val outer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL; background = glass(24)
-            setPadding(dp(14), dp(8), dp(14), dp(14))
+            orientation = LinearLayout.VERTICAL; background = glass(OmniSpacing.RADIUS_LG)
+            setPadding(dp(OmniSpacing.LG), dp(OmniSpacing.SM), dp(OmniSpacing.LG), dp(OmniSpacing.LG))
         }
-        val close = OmniNativeUi.iconButton(context, "close", "关闭弹层", OmniPalette(dark)) { dialog.cancel() }
+        val close = OmniNativeUi.iconButton(context, "close", "关闭弹层", palette) { dialog.cancel() }
         val header = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(label(title, 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label(title, OmniTypography.title, ink), LinearLayout.LayoutParams(0, -2, 1f))
             addView(close, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         outer.addView(header)
