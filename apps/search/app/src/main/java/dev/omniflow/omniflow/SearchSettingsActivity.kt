@@ -107,7 +107,7 @@ class SearchSettingsActivity : Activity() {
         }
         rows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(36))
+            setPadding(dp(OmniSpacing.LG), dp(OmniSpacing.MD), dp(OmniSpacing.LG), dp(OmniSpacing.XXL + 4))
             setBackgroundColor(Color.TRANSPARENT)
         }
         scroll.addView(rows)

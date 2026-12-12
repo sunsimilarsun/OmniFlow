@@ -45,7 +45,7 @@ class SearchQrActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val palette = OmniPalette.current(this)
-        val style = SearchProductStyle(this, palette.dark, SearchDisplayOptions.peek())
+        val style = SearchProductStyle(this, palette, SearchDisplayOptions.peek())
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(style.dp(14), style.dp(12), style.dp(14), style.dp(12))

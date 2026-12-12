@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
@@ -34,28 +33,28 @@ internal object SearchGlassMenu {
         val dialog = Dialog(activity)
         val sheet = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(22))
-            background = OmniNativeUi.glassBackground(activity, p, 25, false)
+            setPadding(dp(OmniSpacing.LG), dp(OmniSpacing.SM + 2), dp(OmniSpacing.LG), dp(OmniSpacing.XL - 2))
+            background = OmniNativeUi.glassBackground(activity, p, OmniSpacing.RADIUS_LG + 4, false)
         }
         sheet.addView(View(activity).apply {
-            background = OmniNativeUi.background(activity, p.muted, 4)
-        }, LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+            background = OmniNativeUi.background(activity, p.textMuted, OmniSpacing.XS - 2)
+        }, LinearLayout.LayoutParams(dp(36), dp(4)).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(14)
+            bottomMargin = dp(OmniSpacing.MD + 2)
         })
         sheet.addView(TextView(activity).apply {
             text = heading
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
+            textSize = OmniTypography.title.size
+            typeface = OmniTypography.title.typeface
             setTextColor(p.text)
-            setPadding(dp(2), 0, dp(2), dp(8))
+            setPadding(dp(2), 0, dp(2), dp(OmniSpacing.SM))
         })
         for (item in items) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(64)
-                setPadding(dp(5), dp(8), dp(5), dp(8))
+                minimumHeight = dp(56)
+                setPadding(dp(OmniSpacing.XS + 1), dp(OmniSpacing.SM), dp(OmniSpacing.XS + 1), dp(OmniSpacing.SM))
                 isClickable = true
                 isFocusable = true
                 contentDescription = item.label + "，" + item.detail
@@ -66,30 +65,31 @@ internal object SearchGlassMenu {
             }
             row.addView(ImageView(activity).apply {
                 setImageDrawable(OmniGlyph(item.glyph, p.accent))
-                setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = OmniNativeUi.background(activity, p.wash, 13, p.line)
+                setPadding(dp(OmniSpacing.SM), dp(OmniSpacing.SM), dp(OmniSpacing.SM), dp(OmniSpacing.SM))
+                background = OmniNativeUi.background(activity, p.wash, OmniSpacing.RADIUS_SM + 2, p.border)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
-                rightMargin = dp(12)
+            }, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                rightMargin = dp(OmniSpacing.MD)
             })
             val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             body.addView(TextView(activity).apply {
                 text = item.label
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
+                textSize = OmniTypography.headline.size
+                typeface = OmniTypography.headline.typeface
                 setTextColor(p.text)
             })
             body.addView(TextView(activity).apply {
                 text = item.detail
-                textSize = 11f
-                setTextColor(p.secondary)
+                textSize = OmniTypography.caption.size
+                typeface = OmniTypography.caption.typeface
+                setTextColor(p.textSecondary)
                 maxLines = 2
-                setPadding(0, dp(3), 0, 0)
+                setPadding(0, dp(OmniSpacing.XS - 1), 0, 0)
             })
             row.addView(body, LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(ImageView(activity).apply {
-                setImageDrawable(OmniGlyph("forward", p.muted))
+                setImageDrawable(OmniGlyph("forward", p.textMuted))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(dp(17), dp(17)))
             sheet.addView(row)
@@ -122,7 +122,7 @@ internal object SearchGlassMenu {
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.WRAP_CONTENT)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(.34f)
+                setDimAmount(.28f)
             }
         } catch (error: RuntimeException) {
             // A partially shown OEM window must not remain behind the platform fallback.

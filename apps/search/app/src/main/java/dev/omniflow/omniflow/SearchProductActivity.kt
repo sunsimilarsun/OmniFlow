@@ -42,7 +42,7 @@ class SearchProductActivity : Activity() {
     private var redirectedPage: String? = null
     private var busy = false
     private var snapshot: SearchEntryPresentation.Snapshot? = null
-    private var style: SearchProductStyle = SearchProductStyle(this, false)
+    private var style: SearchProductStyle = SearchProductStyle(this, OmniPalette(false))
     private lateinit var root: LinearLayout
     private lateinit var body: LinearLayout
     private var list: LinearLayout? = null
@@ -151,7 +151,7 @@ class SearchProductActivity : Activity() {
                 if (epoch != generation || !resumed || isFinishing || isDestroyed) return@post
                 result.onSuccess {
                     snapshot = it.first; iconOverrides = it.second
-                    style = SearchProductStyle(this, OmniPalette.current(this, it.first.prefs.theme).dark, it.first.options)
+                    style = SearchProductStyle(this, OmniPalette.current(this, it.first.prefs.theme), it.first.options)
                     render()
                     if (editor != null && sheet?.isShowing != true) renderEditor()
                 }.onFailure { error ->

@@ -24,7 +24,7 @@ internal class FloatingSearchPanel(
     private fun dp(n: Int) = OmniNativeUi.dp(context, n)
     private var palette = OmniPalette.current(context)
     private var options = SearchDisplayOptions()
-    private var style = SearchProductStyle(context, palette.dark, options)
+    private var style = SearchProductStyle(context, palette, options)
     private var backgroundBlur = false
     private var resultMotion = false
     private var showSourceLabels = true
@@ -251,7 +251,7 @@ internal class FloatingSearchPanel(
         dock.minimumHeight = dp(62)
     }
     private fun repaint() {
-        style = SearchProductStyle(context, palette.dark, options)
+        style = SearchProductStyle(context, palette, options)
         surface.background = style.glass(21, backgroundBlur)
         scopeSurface.setBackgroundColor(Color.TRANSPARENT)
         scopeTabs.setBlurred(backgroundBlur)
