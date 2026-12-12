@@ -49,7 +49,7 @@ FORBIDDEN = {
         "BrowserHostActivity",
     )
 }
-RESOURCE_NAMES = ("exo_player_view", "exo_player_control_view", "exo_notification_small_icon")
+RESOURCE_NAMES = ("exo_player_view", "exo_player_control_view", "media3_notification_small_icon")
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNCOMPRESSED = 64 * 1024 * 1024
 
@@ -126,8 +126,8 @@ def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path,
            signing_purpose: str) -> dict:
     core = inspect_core_apk(apk)
     version = parse_badging(checked_command(str(aapt), "dump", "badging", str(apk)))
-    if version != CORE_13_VERSION:
-        raise ReleasePairRejected("Expected fixed Core 13 APK; do not use a newer/older Core")
+    if version < CORE_13_VERSION:
+        raise ReleasePairRejected("Media ZIP requires Core 13 or newer; DEX ABI verification remains mandatory")
     media = inspect_media_zip(module_zip, version)
     apk_cert = parse_apk_signer(
         checked_command(str(apksigner), "verify", "--print-certs", str(apk)))

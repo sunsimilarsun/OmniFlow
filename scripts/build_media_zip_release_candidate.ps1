@@ -59,8 +59,13 @@ try {
   if ($LASTEXITCODE -ne 0 -or $headBase.Trim() -ne $baseline) {
     throw 'Media working tree is not descended from Core 13'
   }
-  $branchName = (& git branch --show-current).Trim()
-  if ($LASTEXITCODE -ne 0 -or $branchName -ne 'feature/media-zip-v1-20261029') {
+  $branchName = '' + (& git branch --show-current)
+  if ($branchName) { $branchName = $branchName.Trim() }
+  $headSha = & git rev-parse HEAD
+  $featureSha = & git rev-parse refs/remotes/origin/feature/media-zip-v1-20261029
+  if ($LASTEXITCODE -ne 0 -or
+      ($branchName -ne 'feature/media-zip-v1-20261029' -and
+       -not ([string]::IsNullOrEmpty($branchName) -and $headSha -eq $featureSha))) {
     throw 'Must build Media ZIP from its independent feature branch'
   }
   $dirty = @(& git status --porcelain --untracked-files=all -- native/android modules lib)
@@ -112,14 +117,9 @@ if (-not (Test-Path -LiteralPath $featureGradle -PathType Leaf)) {
 Add-Content -LiteralPath $featureGradle -Encoding UTF8 -Value @'
 tasks.register<Copy>("exportZipRuntime") {
     from(configurations.getByName("releaseRuntimeClasspath").incoming.artifactView {
-        componentFilter { id ->
-            id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
-                (id.group == "androidx.media3" || id.group == "com.google.guava" ||
-                 id.group == "com.google.code.findbugs" || id.group == "com.google.errorprone" ||
-                 id.group == "com.squareup.okhttp3" || id.group == "com.squareup.okio")
-        }
-        attributes {
-            attribute(org.gradle.api.attributes.Attribute.of("artifactType", String::class.java), "jar")
+        componentFilter { id -> id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+            id.group in listOf("androidx.media3", "com.google.guava",
+                "com.google.code.findbugs", "com.google.errorprone", "com.squareup.okhttp3", "com.squareup.okio")
         }
     }.files)
     into(layout.buildDirectory.dir("zip-runtime"))
@@ -134,6 +134,7 @@ $mediaAar = Join-Path $artifacts 'OmniFlow-Media-release.aar'
 $coreAar = Join-Path $artifacts 'OmniFlow-Core-release.aar'
 $zip = Join-Path $artifacts ('OmniFlow-Media-v' + $ModuleVersion + '-candidate.zip')
 $dependencies = Join-Path $project 'build/feature/zip-runtime'
+Invoke-Checked { & $Python (Join-Path $root 'tools/extract_media_zip_runtime.py') $dependencies }
 Invoke-Checked {
   & $Python (Join-Path $root 'tools/package_media_zip.py') --feature $mediaAar --core $coreAar --dependencies $dependencies --android-jar $androidJar --d8 $D8Jar --output $zip --version $ModuleVersion
 }

@@ -119,7 +119,7 @@ internal object MediaZipHostReadiness {
                             PackageManager.MATCH_DISABLED_COMPONENTS)
                         if (name == SCHEDULER) {
                             if (!info.exported ||
-                                info.permission != Manifest.permission.BIND_JOB_SERVICE) return false
+                                info.permission != "android.permission.BIND_JOB_SERVICE") return false
                         } else {
                             if (info.exported) return false
                             if (Build.VERSION.SDK_INT >= 29) {

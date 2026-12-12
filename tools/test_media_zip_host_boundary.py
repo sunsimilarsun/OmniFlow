@@ -66,7 +66,7 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
         self.assertIn('ModuleHostContractV1.systemComponentNames("media")', source)
         self.assertIn("PackageManager.MATCH_DISABLED_COMPONENTS", source)
         self.assertIn("info.foregroundServiceType", source)
-        self.assertIn("Manifest.permission.BIND_JOB_SERVICE", source)
+        self.assertIn('info.permission != "android.permission.BIND_JOB_SERVICE"', source)
         self.assertIn("Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC", source)
         self.assertIn("PackageManager.GET_PERMISSIONS", source)
         self.assertIn("type.classLoader !== moduleLoader", source)
