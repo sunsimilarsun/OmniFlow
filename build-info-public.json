@@ -1,0 +1,56 @@
+{
+  "version_name": "0.26.26-dev",
+  "version_code": 45,
+  "package_name": "dev.omniflow.search",
+  "source_commit": "fedaa5abfdd66bf30d36f0aecd9f0c6e951e9f17",
+  "source_url": "https://github.com/sunsimilarsun/OmniFlow/commit/fedaa5abfdd66bf30d36f0aecd9f0c6e951e9f17",
+  "source_unchanged_during_build": true,
+  "build_status": "LOCAL_APK_BUILD_PASS",
+  "min_sdk": 24,
+  "target_sdk": 36,
+  "junit": [
+    {
+      "variant": "debug",
+      "tests": 581,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "benchmark",
+      "tests": 581,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "python": {
+    "tests": 318,
+    "failures": 2,
+    "failed_cases": [
+      "test_component_blur_does_not_reintroduce_a_fullscreen_scrim",
+      "test_inline_feedback_and_48dp_touch_targets"
+    ]
+  },
+  "device_tests": "NOT_RUN_FOR_THIS_BUILD",
+  "github_actions": "NOT_INVOKED",
+  "production_signing": false,
+  "artifacts": [
+    {
+      "variant": "benchmark",
+      "name": "OmniFlow-Search-0.26.26-dev-benchmark.apk",
+      "bytes": 551449,
+      "sha256": "89e62b16157d2d59820cd88aa822e0505482f5bb165b8a7a2d46176eb9136cad",
+      "certificate_sha256": "d9d7750c6f66e93130d2619acfaa8b0155642c15710477622f455bd221b4e740",
+      "signature_matches_02617": false
+    },
+    {
+      "variant": "debug",
+      "name": "OmniFlow-Search-0.26.26-dev-debug.apk",
+      "bytes": 2391109,
+      "sha256": "f729f9099a939b034fb586e2abedbc827ac4345f8e45e29b11ecaa4b14041283",
+      "certificate_sha256": "d9d7750c6f66e93130d2619acfaa8b0155642c15710477622f455bd221b4e740",
+      "signature_matches_02617": false
+    }
+  ]
+}
